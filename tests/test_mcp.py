@@ -5,7 +5,7 @@ import json
 from odoo.tests import HttpCase, TransactionCase, tagged
 
 from odoo.addons.bigmcp.controllers.mcp import META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO
-from odoo.addons.bigmcp.models.mcp_server import McpInvalidParams
+from odoo.addons.bigmcp.models.mcp_server import INSTRUCTIONS, STRICT_TOOLS, McpInvalidParams
 
 
 class TestMcpTools(TransactionCase):
@@ -125,6 +125,35 @@ class TestMcpTools(TransactionCase):
         self.env['ir.config_parameter'].set_param('bigmcp.max_result_tokens', 10)
         text = self.server._call_tool('list_models', {})['content'][0]['text']
         self.assertEqual(text.index('\n[Truncated'), 30)
+
+    def test_result_limit_argument(self):
+        """A caller's token cap applies instead of the configured one."""
+        text = self.server._call_tool('list_models', {}, max_result_tokens=10)['content'][0]['text']
+        self.assertEqual(text.index('\n[Truncated'), 30)
+
+    def test_notes_section_apart_from_instructions(self):
+        """The static workflow text and the global notes are available apart and compose the instructions."""
+        notes = self.server._notes_section()
+        self.assertIn('unlink = delete', notes)
+        self.assertEqual(self.server._instructions(), INSTRUCTIONS + notes)
+
+    def test_anthropic_tools(self):
+        """Messages API shape: only API fields; the read tools are strict with closed schemas, call_method is not."""
+        tools = {tool['name']: tool for tool in self.server._anthropic_tools()}
+        self.assertEqual(set(tools), {tool['name'] for tool in self.server._tool_definitions()})
+        for name, tool in tools.items():
+            self.assertLessEqual(set(tool), {'name', 'description', 'input_schema', 'strict'}, name)
+            if name in STRICT_TOOLS:
+                self.assertTrue(tool['strict'], name)
+                self.assertIs(tool['input_schema']['additionalProperties'], False, name)
+        self.assertNotIn('strict', tools['call_method'])
+
+    def test_readonly_call(self):
+        """Generic reads and @api.readonly methods are read-only; writes and unknown models are not."""
+        self.assertTrue(self.server._is_readonly_call('res.partner', 'search_read'))
+        self.assertTrue(self.server._is_readonly_call('res.partner', 'search_fetch'))
+        self.assertFalse(self.server._is_readonly_call('res.partner', 'write'))
+        self.assertFalse(self.server._is_readonly_call('nope.model', 'action_confirm'))
 
     def test_describe_method(self):
         """describe_method returns the api_doc signature and the method note."""

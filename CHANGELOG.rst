@@ -2,6 +2,30 @@
 Changelog
 =========
 
+19.0.2.0.2 (2026-10-29)
+=======================
+
+- **Claude Messages API uyumu** (bigai modülü için altyapı). Araçlar artık
+  Claude'un beklediği biçimde de verilebilir (``_anthropic_tools``): dört okuma
+  aracı (``list_models``, ``describe_model``, ``describe_method``,
+  ``search_read``) **strict** şemalı, yani asistan şema dışı argüman
+  üretemez ve hatalı çağrı turları azalır. ``call_method`` serbest
+  ``kwargs`` aldığı için strict dışında kalır.
+- Şema sıkılaştırması: ``search_read`` aracının ``context`` alanı bilinen
+  anahtarlarla sınırlandı (``lang``, ``tz``, ``active_test``, ``bin_size``,
+  ``allowed_company_ids``); ``domain`` alanı artık tipsiz değil, operatörler
+  ve ``[alan, operatör, değer]`` üçlüleri olarak tanımlı. MCP istemcileri
+  aynı şemayı ``tools/list`` ile görür.
+- Salt okunur çağrı tespiti tek yerde: ``_is_readonly_call`` genel ORM okuma
+  metodlarını ve ``@api.readonly`` işaretli özel metodları tanır; bigai onay
+  kararını buradan alır, böylece salt okunur özel metodlar gereksiz onay
+  istemez.
+- Araç sonucu sınırı çağrı başına verilebilir (``_call_tool`` için
+  ``max_result_tokens``); ayar yine varsayılan sınırdır. Yönetici notları
+  sunucu talimatlarından ayrı da alınabilir (``_notes_section``), böylece
+  bağlanan asistan sabit metni önbellekte tutup yalnızca notlar değişince
+  yeniler.
+
 19.0.2.0.1 (2026-10-20)
 =======================
 

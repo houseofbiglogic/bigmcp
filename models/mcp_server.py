@@ -20,6 +20,40 @@ DEFAULT_MAX_RESULT_TOKENS = 25000
 CHARS_PER_TOKEN = 3
 # How long clients may reuse server/discover and tools/list results when 'bigmcp.cache_ttl_minutes' is not set.
 DEFAULT_CACHE_TTL_MINUTES = 10
+# Generic ORM methods that never change data; with @api.readonly they tell which call_method calls are harmless.
+READ_ONLY_METHODS = frozenset({
+    'read', 'search', 'search_read', 'search_count', 'name_search',
+    'default_get', 'fields_get', 'read_group', 'formatted_read_group', 'get_metadata',
+    'web_read', 'web_search_read', 'get_views',
+})
+# Tools whose schema is exact enough for Claude's strict tool use; call_method takes free-form kwargs and stays out.
+STRICT_TOOLS = frozenset({'list_models', 'describe_model', 'describe_method', 'search_read'})
+# Context keys an assistant may pass to search_read; a closed set keeps the schema strict.
+CONTEXT_SCHEMA = {
+    "type": "object",
+    "description": "Extra context keys. Pass {'active_test': false} to include archived records, only when the user explicitly asks for them.",
+    "properties": {
+        "lang": {"type": "string", "description": "Language code for translated values, e.g. 'tr_TR'."},
+        "tz": {"type": "string"},
+        "active_test": {"type": "boolean"},
+        "bin_size": {"type": "boolean"},
+        "allowed_company_ids": {"type": "array", "items": {"type": "integer"}},
+    },
+    "required": [],
+    "additionalProperties": False,
+}
+# One value of a domain triplet: scalars or a flat list of ids/strings, typed without recursion for strict mode.
+DOMAIN_VALUE_SCHEMA = {"anyOf": [
+    {"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "null"},
+    {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "number"}]}},
+]}
+# An Odoo domain: prefix operators ('&', '|', '!') and [field, operator, value] triplets.
+DOMAIN_SCHEMA = {
+    "type": "array",
+    "default": [],
+    "description": "Odoo domain, e.g. [['customer_rank', '>', 0], ['country_id.code', '=', 'TR']].",
+    "items": {"anyOf": [{"type": "string"}, {"type": "array", "items": DOMAIN_VALUE_SCHEMA}]},
+}
 
 INSTRUCTIONS = """You are connected to an Odoo ERP through its ORM.
 Workflow: list_models -> describe_model -> (describe_method) -> search_read / call_method.
@@ -47,6 +81,8 @@ TOOLS = [
                 "query": {"type": "string", "description": "Substring matched against the technical name (e.g. 'sale.order') and the label."},
                 "module": {"type": "string", "description": "Technical module name as shown in the result keys, e.g. 'sale': only the models that module defines."},
             },
+            "required": [],
+            "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True},
     },
@@ -66,6 +102,7 @@ TOOLS = [
                 "include_orm_methods": {"type": "boolean", "default": False, "description": "Also list the generic ORM methods every model inherits."},
             },
             "required": ["model"],
+            "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True},
     },
@@ -80,6 +117,7 @@ TOOLS = [
                 "method": {"type": "string"},
             },
             "required": ["model", "method"],
+            "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True},
     },
@@ -93,15 +131,15 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "model": {"type": "string"},
-                "domain": {"type": "array", "items": {}, "default": [], "description": "Odoo domain, e.g. [['customer_rank', '>', 0], ['country_id.code', '=', 'TR']]."},
+                "domain": DOMAIN_SCHEMA,
                 "fields": {"type": "array", "items": {"type": "string"}, "description": "Fields to return; defaults to display_name only."},
                 "limit": {"type": "integer", "default": 80},
                 "offset": {"type": "integer", "default": 0},
                 "order": {"type": "string", "description": "e.g. 'create_date desc'."},
-                "context": {"type": "object", "default": {}, "description": "Extra context keys, e.g. {'lang': 'tr_TR'}. Pass {'active_test': false} "
-                                                                            "to include archived records, only when the user explicitly asks for them."},
+                "context": CONTEXT_SCHEMA,
             },
             "required": ["model"],
+            "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True},
     },
@@ -148,15 +186,40 @@ class McpServer(models.AbstractModel):
     # ------------------------------------------------------------------
     def _instructions(self):
         """Server instructions sent at initialize: the static workflow text plus every global note."""
+        return INSTRUCTIONS + self._notes_section()
+
+    def _notes_section(self):
+        """The global administrator notes as a prompt section; empty when there are none.
+
+        Kept apart from the static text so a caller can cache the static part separately: notes change, the workflow does not.
+        """
         notes = self.env['mcp.note']._notes_text()
-        return INSTRUCTIONS + (f"\n\nNotes from the administrator:\n{notes}" if notes else "")
+        return f"\n\nNotes from the administrator:\n{notes}" if notes else ""
 
     def _tool_definitions(self):
         """Tool list advertised by tools/list."""
         return TOOLS
 
-    def _call_tool(self, name, arguments):
-        """Validate the arguments, run the tool inside a savepoint and wrap the outcome as an MCP result."""
+    def _anthropic_tools(self):
+        """The same tools in Claude Messages API shape: name, description, input_schema, strict where the schema allows it."""
+        return [{
+            'name': tool['name'],
+            'description': tool['description'],
+            'input_schema': tool['inputSchema'],
+            **({'strict': True} if tool['name'] in STRICT_TOOLS else {}),
+        } for tool in self._tool_definitions()]
+
+    def _is_readonly_call(self, model, method):
+        """Whether call_method with this model and method cannot change data: a generic read method or one flagged @api.readonly."""
+        if method in READ_ONLY_METHODS:
+            return True
+        return model in self.env and self._is_readonly_method(self.env[model], method)
+
+    def _call_tool(self, name, arguments, max_result_tokens=None):
+        """Validate the arguments, run the tool inside a savepoint and wrap the outcome as an MCP result.
+
+        A caller may cap the result below the configured limit (e.g. for a model priced by prompt size).
+        """
         tool = TOOLS_BY_NAME.get(name)
         if tool is None:
             raise McpInvalidParams(f"Unknown tool: {name}")
@@ -170,7 +233,7 @@ class McpServer(models.AbstractModel):
         except Exception as exc:  # noqa: BLE001 - the assistant must see the error text
             _logger.info("MCP tool %s failed: %s", name, exc)
             return {"content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True}
-        return {"content": [{"type": "text", "text": self._truncate(_json_dumps(result))}]}
+        return {"content": [{"type": "text", "text": self._truncate(_json_dumps(result), max_result_tokens)}]}
 
     def _cache_hints(self):
         """Freshness hints of the cacheable results (server/discover, tools/list): the configured TTL, public scope as nothing in them is user specific."""
@@ -189,10 +252,10 @@ class McpServer(models.AbstractModel):
         own = {own_origin.rstrip('/').lower(), base_url.rstrip('/').lower()}
         return origin.rstrip('/').lower() in own | allowed
 
-    def _truncate(self, text):
-        """Cut a tool result above the configured token limit and tell the assistant how to narrow the request."""
+    def _truncate(self, text, max_tokens=None):
+        """Cut a tool result above the token limit (the caller's, else the configured one) and tell the assistant how to narrow the request."""
         # Settings drops the parameter when the field is emptied or set to 0: the default applies again.
-        max_tokens = int(self.env['ir.config_parameter'].sudo().get_param(
+        max_tokens = max_tokens or int(self.env['ir.config_parameter'].sudo().get_param(
             'bigmcp.max_result_tokens', DEFAULT_MAX_RESULT_TOKENS))
         max_chars = max_tokens * CHARS_PER_TOKEN
         if len(text) <= max_chars:
