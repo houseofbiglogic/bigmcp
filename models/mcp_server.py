@@ -71,6 +71,11 @@ UI_RESOURCE_FILE = "bigmcp/static/a2ui/index.html"
 UI_TEST_URI = f"ui://bigmcp/{get_manifest('bigmcp')['version']}/test.html"
 UI_TEST_PATTERN = re.compile(r"ui://bigmcp/(test[\w.-]*|[\w.]+/test\.html)")
 UI_TEST_FILE = "bigmcp/static/a2ui/test.html"
+# Giriş aracının (odoo_show) A2UI mesajlarını content içinde taşıyan gömülü kaynağın MIME türü ve adresi.
+# Claude Desktop, araç sonucunun structuredContent alanını iframe'e iletmiyor (ext-apps issue #696); bu kopya
+# olmadan uygulama boş kalır. Uygulama önce structuredContent alanına, orada yoksa bu bloğa bakar.
+A2UI_MIME_TYPE = "application/a2ui+json"
+A2UI_RESOURCE_URI = "a2ui://main"
 
 INSTRUCTIONS = """You are connected to an Odoo ERP through its ORM.
 Workflow: list_models -> describe_model -> (describe_method) -> search_read / call_method.
@@ -451,7 +456,9 @@ class McpServer(models.AbstractModel):
 
         Sonucun iki parçası vardır: modelin (Claude'un) ekranda ne gösterildiğini bilmesi için kısa bir
         JSON özeti (content) ve iframe uygulamasının çizeceği A2UI mesajları (structuredContent).
-        A2UI mesajları bilerek content içine konmaz: orası modelin bağlamına girer ve token harcar.
+        A2UI mesajları ayrıca content içinde gömülü kaynak (A2UI_MIME_TYPE) olarak da gönderilir, çünkü
+        Claude Desktop structuredContent alanını iframe'e iletmez. Bedeli şudur: bu kopya modelin
+        bağlamına da girebilir ve token harcar.
         Arama, çağıran kullanıcının erişim hakları ve kayıt kurallarıyla yapılır.
         """
         self = self._with_user_locale()
@@ -465,9 +472,14 @@ class McpServer(models.AbstractModel):
             'total': total,
             'records': [{'id': record.id, **A2ui._record_values(record, layout)} for record in records],
         }
+        messages = A2ui._list_messages(records, total)
         return {
-            "content": [{"type": "text", "text": self._truncate(_json_dumps(summary))}],
-            "structuredContent": {"a2ui": A2ui._list_messages(records, total)},
+            "content": [
+                {"type": "text", "text": self._truncate(_json_dumps(summary))},
+                {"type": "resource", "resource": {
+                    "uri": A2UI_RESOURCE_URI, "mimeType": A2UI_MIME_TYPE, "text": _json_dumps(messages)}},
+            ],
+            "structuredContent": {"a2ui": messages},
         }
 
     def _tool_ui_test(self):

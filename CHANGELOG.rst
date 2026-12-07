@@ -2,6 +2,19 @@
 Changelog
 =========
 
+19.0.2.0.8 (2026-12-07)
+=======================
+
+- **Kartlar Claude Desktop'ta yeniden görünür.** Claude Desktop araç
+  sonucunun ``structuredContent`` alanını gömülü ekrana iletmediği için kart
+  ekranı boş kalıyordu. ``odoo_show`` artık A2UI mesajlarını ayrıca
+  ``content`` içinde gömülü bir ``application/a2ui+json`` kaynağı olarak da
+  gönderir; ekran önce ``structuredContent`` alanına, orada yoksa bu kaynağa
+  bakar.
+- Araç sonucunda ekran verisi bulunmazsa kart ekranı artık sessizce boş
+  kalmaz; "The tool result carries no view data." uyarısını gösterir ve
+  gelen alanları tarayıcı konsoluna yazar.
+
 19.0.2.0.7 (2026-12-07)
 =======================
 

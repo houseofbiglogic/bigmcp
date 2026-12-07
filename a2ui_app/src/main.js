@@ -16,7 +16,9 @@ import {renderMarkdown} from '@a2ui/markdown-it';
 import {ContextProvider} from '@lit/context';
 import {MessageProcessor} from '@a2ui/web_core/v0_9';
 
-const statusElement = document.getElementById('status');
+const A2UI_MIME_TYPE = 'application/a2ui+json';
+
+const statusElement =document.getElementById('status');
 const surfaceElement = document.getElementById('surface');
 
 function setStatus(text, isError = false) {
@@ -33,19 +35,32 @@ function resultText(result) {
 }
 
 /**
- * Feed the A2UI messages of a tool result to the renderer; show errors in the status line.
- * The server sends them in structuredContent, which reaches this app but not the model's context.
+ * A2UI messages of a tool result: structuredContent, or else the embedded resource copy in content
+ * (Claude Desktop does not forward structuredContent to the app, ext-apps issue #696).
  */
+function a2uiMessages(result) {
+  if (result.structuredContent?.a2ui) {
+    return result.structuredContent.a2ui;
+  }
+  const block = (result.content || []).find(
+    item => item.type === 'resource' && item.resource?.mimeType === A2UI_MIME_TYPE,
+  );
+  return block ? JSON.parse(block.resource.text) : null;
+}
+
+/** Feed the A2UI messages of a tool result to the renderer; show errors in the status line. */
 function render(result) {
   if (result.isError) {
     setStatus(resultText(result) || 'The action failed.', true);
     return;
   }
-  const messages = result.structuredContent?.a2ui;
-  if (!messages) {
-    return;
-  }
   try {
+    const messages = a2uiMessages(result);
+    if (!messages) {
+      console.error('[bigmcp] tool result without A2UI messages', Object.keys(result));
+      setStatus('The tool result carries no view data.', true);
+      return;
+    }
     processor.processMessages(messages);
     setStatus('');
   } catch (error) {

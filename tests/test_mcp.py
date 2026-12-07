@@ -8,7 +8,7 @@ from odoo.tests import HttpCase, TransactionCase, tagged
 from odoo.addons.bigmcp.controllers.mcp import CAPABILITIES, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO
 from odoo.addons.bigmcp.models.mcp_a2ui import CARD_LAYOUTS
 from odoo.addons.bigmcp.models.mcp_server import (
-    INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_URI, UI_TEST_URI, McpInvalidParams,
+    A2UI_MIME_TYPE, INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_URI, UI_TEST_URI, McpInvalidParams,
 )
 
 
@@ -199,11 +199,18 @@ class TestMcpTools(TransactionCase):
     def _a2ui_messages(self, result):
         """Araç sonucunun structuredContent alanındaki A2UI mesaj listesini döndürür.
 
-        Mesajlar modelin bağlamına giren content içinde yer almamalıdır; orada yalnızca metin özeti bulunur.
+        content ilk sırada metin özetini taşır. Giriş aracı (odoo_show) aynı mesajları ayrıca gömülü bir
+        kaynak bloğu olarak da gönderir (Claude Desktop structuredContent'i iframe'e iletmez); böyle bir blok
+        varsa içeriğinin structuredContent ile birebir aynı olduğu doğrulanır.
         """
         self.assertFalse(result.get('isError'), result['content'][0]['text'])
-        self.assertEqual([item['type'] for item in result['content']], ['text'])
-        return result['structuredContent']['a2ui']
+        self.assertEqual(result['content'][0]['type'], 'text')
+        messages = result['structuredContent']['a2ui']
+        for block in result['content'][1:]:
+            self.assertEqual(block['type'], 'resource')
+            self.assertEqual(block['resource']['mimeType'], A2UI_MIME_TYPE)
+            self.assertEqual(json.loads(block['resource']['text']), messages)
+        return messages
 
     def _partner_layout(self):
         """Testler için res.partner modeline geçici bir kart düzeni tanımlar: iki alan ve arşivleme butonu."""
@@ -225,6 +232,7 @@ class TestMcpTools(TransactionCase):
         with self._partner_layout():
             result = self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]})
         messages = self._a2ui_messages(result)
+        self.assertEqual([item['type'] for item in result['content']], ['text', 'resource'])
         summary = json.loads(result['content'][0]['text'])
         self.assertEqual(summary['total'], 1)
         self.assertEqual(summary['records'][0]['id'], partner.id)
