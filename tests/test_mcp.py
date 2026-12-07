@@ -1,11 +1,15 @@
 # -*- coding: utf-8 -*-
 import base64
 import json
+from unittest.mock import patch
 
 from odoo.tests import HttpCase, TransactionCase, tagged
 
-from odoo.addons.bigmcp.controllers.mcp import META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO
-from odoo.addons.bigmcp.models.mcp_server import INSTRUCTIONS, STRICT_TOOLS, McpInvalidParams
+from odoo.addons.bigmcp.controllers.mcp import CAPABILITIES, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO
+from odoo.addons.bigmcp.models.mcp_a2ui import A2UI_MIME_TYPE, CARD_LAYOUTS
+from odoo.addons.bigmcp.models.mcp_server import (
+    INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_URI, McpInvalidParams,
+)
 
 
 class TestMcpTools(TransactionCase):
@@ -51,7 +55,7 @@ class TestMcpTools(TransactionCase):
             if name in self.env and self.env[name].has_access('read')
         ]
         self.assertEqual(sum(len(group) for group in models.values()), len(readable))
-        self.assertEqual(models['bigmcp'], {'mcp.note': 'MCP Note', 'mcp.server': 'MCP Server'})
+        self.assertEqual(models['bigmcp'], {'mcp.a2ui': 'MCP A2UI Builder', 'mcp.note': 'MCP Note', 'mcp.server': 'MCP Server'})
         self.assertEqual(self._call('list_models', module='bigmcp'), {'bigmcp': models['bigmcp']})
 
     def test_describe_model(self):
@@ -140,7 +144,10 @@ class TestMcpTools(TransactionCase):
     def test_anthropic_tools(self):
         """Messages API shape: only API fields; the read tools are strict with closed schemas, call_method is not."""
         tools = {tool['name']: tool for tool in self.server._anthropic_tools()}
-        self.assertEqual(set(tools), {tool['name'] for tool in self.server._tool_definitions()})
+        # Arayüz araçları (_meta.ui) Messages API listesine girmez: çağıran taraf iframe çizemez.
+        self.assertEqual(set(tools), {
+            tool['name'] for tool in self.server._tool_definitions() if '_meta' not in tool})
+        self.assertNotIn('odoo_show', tools)
         for name, tool in tools.items():
             self.assertLessEqual(set(tool), {'name', 'description', 'input_schema', 'strict'}, name)
             if name in STRICT_TOOLS:
@@ -186,6 +193,99 @@ class TestMcpTools(TransactionCase):
         with self.assertRaises(McpInvalidParams):
             self.server._call_tool('describe_model', {})
 
+    # ------------------------------------------------------------------
+    # MCP Apps / A2UI
+    # ------------------------------------------------------------------
+    def _a2ui_messages(self, result):
+        """Araç sonucundaki gömülü A2UI kaynağını bulur ve içindeki mesaj listesini döndürür."""
+        self.assertFalse(result.get('isError'), result['content'][0]['text'])
+        block = next(item for item in result['content'] if item['type'] == 'resource')
+        self.assertEqual(block['resource']['mimeType'], A2UI_MIME_TYPE)
+        return json.loads(block['resource']['text'])
+
+    def _partner_layout(self):
+        """Testler için res.partner modeline geçici bir kart düzeni tanımlar: iki alan ve arşivleme butonu."""
+        return patch.dict(CARD_LAYOUTS, {'res.partner': {
+            'fields': ['name', 'country_id'],
+            'buttons': [{'method': 'action_archive', 'label': 'Archive', 'domain': [('active', '=', True)]}],
+        }})
+
+    def test_ui_tools_are_declared_for_mcp_apps(self):
+        """odoo_show modele görünür ve HTML kaynağına bağlıdır; odoo_action yalnızca uygulamaya görünür."""
+        tools = {tool['name']: tool for tool in self.server._tool_definitions()}
+        self.assertEqual(tools['odoo_show']['_meta']['ui'], {'resourceUri': UI_RESOURCE_URI, 'visibility': ['model']})
+        self.assertEqual(tools['odoo_action']['_meta']['ui'], {'visibility': ['app']})
+
+    def test_odoo_show_returns_summary_and_a2ui(self):
+        """odoo_show, model için bir metin özeti ve kartları çizen A2UI mesajlarını birlikte döndürür."""
+        partner = self.env['res.partner'].create({'name': 'A2UI Partner', 'country_id': self.env.ref('base.tr').id})
+        with self._partner_layout():
+            result = self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]})
+        messages = self._a2ui_messages(result)
+        summary = json.loads(result['content'][0]['text'])
+        self.assertEqual(summary['total'], 1)
+        self.assertEqual(summary['records'][0]['id'], partner.id)
+        self.assertEqual([next(iter(set(message) - {'version'})) for message in messages],
+                         ['createSurface', 'updateComponents', 'updateDataModel'])
+        card = f'r{partner.id}'
+        self.assertEqual(messages[2]['updateDataModel']['value']['records'][card], {
+            'display_name': 'A2UI Partner', 'name': 'A2UI Partner', 'country_id': partner.country_id.display_name})
+        components = {component['id']: component for component in messages[1]['updateComponents']['components']}
+        self.assertEqual(components['list']['children'], [card])
+        self.assertEqual(components[f'{card}_action_archive']['action']['event'], {
+            'name': 'odoo_action',
+            'context': {'model': 'res.partner', 'res_id': partner.id, 'method': 'action_archive'},
+        })
+        # Her bileşen kökten erişilebilir olmalıdır; aksi halde işleyici katı doğrulamada mesajı reddeder.
+        referenced = {'root'}
+        for component in components.values():
+            referenced.update(component.get('children', []))
+            referenced.add(component.get('child'))
+        self.assertLessEqual(set(components), referenced)
+
+    def test_odoo_show_without_layout_or_records(self):
+        """Kart düzeni olmayan model yalnızca görünen adıyla listelenir; kayıt yoksa boş liste metni çizilir."""
+        partner = self.env['res.partner'].create({'name': 'Plain Partner'})
+        messages = self._a2ui_messages(
+            self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]}))
+        self.assertEqual(messages[2]['updateDataModel']['value']['records'], {
+            f'r{partner.id}': {'display_name': 'Plain Partner'}})
+        messages = self._a2ui_messages(
+            self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', 0]]}))
+        components = {component['id']: component for component in messages[1]['updateComponents']['components']}
+        self.assertEqual(components['list']['children'], ['empty'])
+
+    def test_odoo_action_runs_button_and_refreshes_card(self):
+        """odoo_action butonun yöntemini çalıştırır ve yalnızca o kartı, artık geçersiz buton olmadan günceller."""
+        partner = self.env['res.partner'].create({'name': 'To Archive'})
+        with self._partner_layout():
+            messages = self._a2ui_messages(self.server._call_tool(
+                'odoo_action', {'model': 'res.partner', 'res_id': partner.id, 'method': 'action_archive'}))
+        self.assertFalse(partner.active)
+        self.assertEqual([next(iter(set(message) - {'version'})) for message in messages],
+                         ['updateComponents', 'updateDataModel'])
+        ids = [component['id'] for component in messages[0]['updateComponents']['components']]
+        self.assertIn(f'r{partner.id}', ids)
+        self.assertNotIn(f'r{partner.id}_action_archive', ids)
+        self.assertEqual(messages[1]['updateDataModel']['path'], f'/records/r{partner.id}')
+
+    def test_odoo_action_rejects_methods_that_are_not_buttons(self):
+        """Kart düzeninde buton olarak tanımlı olmayan bir yöntem çalıştırılmaz; araç hata sonucu döndürür."""
+        partner = self.env['res.partner'].create({'name': 'Keep Me'})
+        result = self.server._call_tool(
+            'odoo_action', {'model': 'res.partner', 'res_id': partner.id, 'method': 'unlink'})
+        self.assertTrue(result['isError'])
+        self.assertTrue(partner.exists())
+
+    def test_ui_resource(self):
+        """HTML uygulaması kaynak olarak ilan edilir ve MCP Apps MIME türüyle okunur; bilinmeyen adres reddedilir."""
+        self.assertEqual([resource['uri'] for resource in self.server._resource_definitions()], [UI_RESOURCE_URI])
+        content = self.server._read_resource(UI_RESOURCE_URI)['contents'][0]
+        self.assertEqual(content['mimeType'], UI_MIME_TYPE)
+        self.assertIn('<!doctype html>', content['text'].lower())
+        with self.assertRaises(McpInvalidParams):
+            self.server._read_resource('ui://bigmcp/unknown')
+
 
 @tagged('post_install', '-at_install')
 class TestMcpLegacyEndpoint(HttpCase):
@@ -212,6 +312,15 @@ class TestMcpLegacyEndpoint(HttpCase):
         self.assertIn('unlink = delete', init['instructions'])
         tools = self._rpc('tools/list').json()['result']['tools']
         self.assertIn('call_method', [t['name'] for t in tools])
+
+    def test_resources(self):
+        """El sıkışma kaynak ve arayüz yeteneklerini ilan eder; HTML uygulaması listelenir ve okunur."""
+        self.assertEqual(self._rpc('initialize').json()['result']['capabilities'], CAPABILITIES)
+        resources = self._rpc('resources/list').json()['result']['resources']
+        self.assertEqual([resource['uri'] for resource in resources], [UI_RESOURCE_URI])
+        content = self._rpc('resources/read', {'uri': UI_RESOURCE_URI}).json()['result']['contents'][0]
+        self.assertEqual(content['mimeType'], UI_MIME_TYPE)
+        self.assertEqual(self._rpc('resources/read', {'uri': 'ui://nope'}).json()['error']['code'], -32602)
 
     def test_initialize_echoes_known_version(self):
         """A known legacy revision is echoed; an unknown one falls back to 2025-06-18."""
@@ -278,7 +387,7 @@ class TestMcpModernEndpoint(HttpCase):
         result = response.json()['result']
         self.assertEqual(result['resultType'], 'complete')
         self.assertEqual(result['supportedVersions'], ['2026-07-28'])
-        self.assertEqual(result['capabilities'], {'tools': {}})
+        self.assertEqual(result['capabilities'], CAPABILITIES)
         self.assertIn('unlink = delete', result['instructions'])
         self.assertEqual(result['ttlMs'], 10 * 60000)
         self.assertEqual(result['cacheScope'], 'public')

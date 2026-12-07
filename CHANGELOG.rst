@@ -2,6 +2,32 @@
 Changelog
 =========
 
+19.0.2.0.3 (2026-12-07)
+=======================
+
+- **Kayıtlar sohbetin içinde kart olarak gösterilir** (MCP Apps). Yeni
+  ``odoo_show`` aracı, istenen modelin kayıtlarını Claude'un içinde açılan
+  gömülü bir ekranda etkileşimli kartlar halinde listeler; başlıkta
+  "gösterilen / toplam" sayısı yazar. Asistan da ekranda ne gösterildiğini
+  kısa bir özetle bilir. Arama, bağlanan kullanıcının erişim hakları ve kayıt
+  kurallarıyla yapılır.
+- **Kart üzerinde aksiyon butonları.** Kart düzeni tanımlı modellerde kayıt
+  üzerinde doğrudan işlem yapılabilir: tekliflerde (``sale.order``) müşteri,
+  tarih, tutar ve durum görünür, taslak/gönderilmiş tekliflerde **Confirm**
+  butonu çıkar. Butona basıldığında yalnızca ilgili kart yerinde güncellenir.
+  Butonları yalnızca gömülü ekran çalıştırabilir (``odoo_action``) ve yalnızca
+  kart düzeninde tanımlı yöntemlere izin verilir. Düzeni olmayan modeller
+  görünen adlarıyla, butonsuz listelenir.
+- Sunucu artık ``resources/list`` ve ``resources/read`` isteklerine cevap
+  verir ve MCP Apps arayüz uzantısını yetenekleri arasında ilan eder; gömülü
+  ekranın HTML uygulaması bu yolla sunulur. Ekranlar A2UI v0.9 mesajlarıyla,
+  dil modeli kullanılmadan kayıt verisinden üretilir.
+- Arayüz araçları Claude Messages API araç listesine (``_anthropic_tools``)
+  dahil edilmez; bu araçlar yalnızca MCP Apps destekleyen istemcilerde
+  görünür.
+- Gömülü ekranın kaynak kodu ``a2ui_app/`` klasöründedir; ``npm run build``
+  ile ``static/a2ui/index.html`` dosyasına tek dosya olarak derlenir.
+
 19.0.2.0.2 (2026-10-29)
 =======================
 

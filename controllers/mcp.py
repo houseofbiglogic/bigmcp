@@ -26,6 +26,14 @@ HEADER_MISMATCH = -32020
 UNSUPPORTED_PROTOCOL_VERSION = -32022
 
 
+# İlan edilen yetenekler: araçlar, kaynaklar ve MCP Apps (arayüz) uzantısı; iki protokol dönemi de aynısını kullanır.
+CAPABILITIES = {
+    "tools": {},
+    "resources": {},
+    "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}},
+}
+
+
 class McpHttpError(Exception):
     """A JSON-RPC error that must be delivered with a specific HTTP status (modern requests only)."""
 
@@ -130,7 +138,7 @@ class McpController(http.Controller):
         requested = params.get('protocolVersion')
         return {
             "protocolVersion": requested if requested in LEGACY_VERSIONS else DEFAULT_LEGACY_VERSION,
-            "capabilities": {"tools": {}},
+            "capabilities": CAPABILITIES,
             "serverInfo": SERVER_INFO,
             "instructions": request.env['mcp.server']._instructions(),
         }
@@ -151,12 +159,24 @@ class McpController(http.Controller):
             raise McpInvalidParams("tools/call needs a 'name' string and an 'arguments' object.")
         return request.env['mcp.server']._call_tool(name, arguments)
 
+    def _resources_list(self, params):
+        """İlan edilen kaynakları döndürür: A2UI ekranlarını çizen MCP Apps HTML uygulaması."""
+        return {"resources": request.env['mcp.server']._resource_definitions()}
+
+    def _resources_read(self, params):
+        """Adresi verilen kaynağın içeriğini döndürür; host, arayüz aracını çizmeden önce HTML'i buradan okur."""
+        uri = params.get('uri')
+        if not isinstance(uri, str):
+            raise McpInvalidParams("resources/read needs a 'uri' string.")
+        return request.env['mcp.server']._read_resource(uri)
+
     _LEGACY_HANDLERS = {
         'initialize': _initialize,
         'ping': _ping,
         'tools/list': _tools_list,
         'tools/call': _tools_call,
-        'resources/list': lambda self, params: {"resources": []},
+        'resources/list': _resources_list,
+        'resources/read': _resources_read,
         'resources/templates/list': lambda self, params: {"resourceTemplates": []},
         'prompts/list': lambda self, params: {"prompts": []},
     }
@@ -212,7 +232,7 @@ class McpController(http.Controller):
         server = request.env['mcp.server']
         return {
             "supportedVersions": list(MODERN_VERSIONS),
-            "capabilities": {"tools": {}},
+            "capabilities": CAPABILITIES,
             "instructions": server._instructions(),
             **server._cache_hints(),
         }
@@ -221,8 +241,14 @@ class McpController(http.Controller):
         """The static tool definitions with their cache hints."""
         return {**self._tools_list(params), **request.env['mcp.server']._cache_hints()}
 
+    def _resources_list_modern(self, params):
+        """Kaynak listesi, önbellek ipuçlarıyla birlikte."""
+        return {**self._resources_list(params), **request.env['mcp.server']._cache_hints()}
+
     _MODERN_HANDLERS = {
         'server/discover': _discover,
         'tools/list': _tools_list_modern,
         'tools/call': _tools_call,
+        'resources/list': _resources_list_modern,
+        'resources/read': _resources_read,
     }

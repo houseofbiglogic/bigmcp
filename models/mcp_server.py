@@ -6,7 +6,7 @@ import logging
 from odoo import models
 from odoo.exceptions import UserError
 from odoo.service.model import call_kw, get_public_method
-from odoo.tools import json_default
+from odoo.tools import file_open, json_default
 
 from odoo.addons.api_doc.controllers.api_doc import is_public_method, parse_signature
 
@@ -54,6 +54,12 @@ DOMAIN_SCHEMA = {
     "description": "Odoo domain, e.g. [['customer_rank', '>', 0], ['country_id.code', '=', 'TR']].",
     "items": {"anyOf": [{"type": "string"}, {"type": "array", "items": DOMAIN_VALUE_SCHEMA}]},
 }
+
+# MCP Apps: Claude'un sandbox iframe içinde açtığı tek dosyalık HTML uygulamasının kaynak adresi ve MIME türü.
+UI_RESOURCE_URI = "ui://bigmcp/a2ui"
+UI_MIME_TYPE = "text/html;profile=mcp-app"
+# Uygulamanın derlenmiş hali; kaynağı a2ui_app/ klasöründedir ve "npm run build" ile buraya üretilir.
+UI_RESOURCE_FILE = "bigmcp/static/a2ui/index.html"
 
 INSTRUCTIONS = """You are connected to an Odoo ERP through its ORM.
 Workflow: list_models -> describe_model -> (describe_method) -> search_read / call_method.
@@ -164,6 +170,43 @@ TOOLS = [
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": True},
     },
+    {
+        "name": "odoo_show",
+        "title": "Show records",
+        "description": "Show records to the user as interactive cards in an embedded view, with action buttons "
+                       "where the model has them (e.g. Confirm on quotations). Use it when the user wants to see or act on records; "
+                       "use search_read when you only need the data yourself. The result also summarizes what is displayed.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model": {"type": "string", "description": "Technical model name, e.g. 'sale.order'."},
+                "domain": DOMAIN_SCHEMA,
+                "limit": {"type": "integer", "default": 10},
+                "order": {"type": "string", "description": "e.g. 'create_date desc'."},
+            },
+            "required": ["model"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True},
+        "_meta": {"ui": {"resourceUri": UI_RESOURCE_URI, "visibility": ["model"]}},
+    },
+    {
+        "name": "odoo_action",
+        "title": "Run a record action",
+        "description": "Run one of the buttons offered on a record card and return the refreshed card. Called by the embedded view only.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "model": {"type": "string"},
+                "res_id": {"type": "integer"},
+                "method": {"type": "string"},
+            },
+            "required": ["model", "res_id", "method"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False},
+        "_meta": {"ui": {"visibility": ["app"]}},
+    },
 ]
 TOOLS_BY_NAME = {tool['name']: tool for tool in TOOLS}
 
@@ -207,7 +250,8 @@ class McpServer(models.AbstractModel):
             'description': tool['description'],
             'input_schema': tool['inputSchema'],
             **({'strict': True} if tool['name'] in STRICT_TOOLS else {}),
-        } for tool in self._tool_definitions()]
+        # Arayüz araçları (_meta.ui) bir MCP Apps host'u gerektirir; Messages API çağıranı bunları çizemez.
+        } for tool in self._tool_definitions() if 'ui' not in tool.get('_meta', {})]
 
     def _is_readonly_call(self, model, method):
         """Whether call_method with this model and method cannot change data: a generic read method or one flagged @api.readonly."""
@@ -233,7 +277,30 @@ class McpServer(models.AbstractModel):
         except Exception as exc:  # noqa: BLE001 - the assistant must see the error text
             _logger.info("MCP tool %s failed: %s", name, exc)
             return {"content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True}
+        if 'ui' in tool.get('_meta', {}):
+            # Arayüz araçları içerik bloklarını (model için metin + iframe için A2UI kaynağı) kendileri kurar.
+            return {"content": result}
         return {"content": [{"type": "text", "text": self._truncate(_json_dumps(result), max_result_tokens)}]}
+
+    def _resource_definitions(self):
+        """resources/list ile ilan edilen kaynaklar: yalnızca A2UI ekranlarını çizen MCP Apps HTML uygulaması."""
+        return [{
+            "uri": UI_RESOURCE_URI,
+            "name": "bigmcp-a2ui",
+            "title": "Odoo records view",
+            "description": "Embedded view that renders Odoo records and their action buttons.",
+            "mimeType": UI_MIME_TYPE,
+        }]
+
+    def _read_resource(self, uri):
+        """resources/read cevabı: derlenmiş tek dosyalık HTML uygulamasını metin olarak döndürür.
+
+        Host bu HTML'i sandbox iframe içinde açar. Bilinmeyen bir adres istenirse McpInvalidParams fırlatır.
+        """
+        if uri != UI_RESOURCE_URI:
+            raise McpInvalidParams(f"Unknown resource: {uri}")
+        with file_open(UI_RESOURCE_FILE) as html_file:
+            return {"contents": [{"uri": uri, "mimeType": UI_MIME_TYPE, "text": html_file.read()}]}
 
     def _cache_hints(self):
         """Freshness hints of the cacheable results (server/discover, tools/list): the configured TTL, public scope as nothing in them is user specific."""
@@ -344,6 +411,44 @@ class McpServer(models.AbstractModel):
         if not getattr(get_public_method(Model, method), '_api_model', False):
             args.insert(0, list(ids or []))
         return call_kw(Model, method, args, kwargs)
+
+    def _tool_odoo_show(self, model, domain=None, limit=10, order=None):
+        """Kayıtları Claude'un içindeki iframe'de etkileşimli kartlar olarak gösterir (MCP Apps giriş aracı).
+
+        Sonuç iki içerik bloğudur: modelin (Claude'un) ekranda ne gösterildiğini bilmesi için kısa bir
+        JSON özeti ve iframe uygulamasının çizeceği A2UI mesajlarını taşıyan gömülü kaynak.
+        Arama, çağıran kullanıcının erişim hakları ve kayıt kurallarıyla yapılır.
+        """
+        Model = self._model(model)
+        domain = domain or []
+        records = Model.search(domain, limit=limit, order=order)
+        total = Model.search_count(domain)
+        A2ui = self.env['mcp.a2ui']
+        layout = A2ui._layout(model)
+        summary = {
+            'total': total,
+            'records': [{'id': record.id, **A2ui._record_values(record, layout)} for record in records],
+        }
+        return [
+            {"type": "text", "text": self._truncate(_json_dumps(summary))},
+            A2ui._resource(A2ui._list_messages(records, total)),
+        ]
+
+    def _tool_odoo_action(self, model, res_id, method):
+        """Karttaki bir butonu kayıt üzerinde çalıştırır ve kartın güncel halini döndürür.
+
+        Yalnızca iframe uygulaması çağırır (visibility: app). Yöntem, modelin kart düzeninde buton
+        olarak tanımlı olmalıdır; çağrı call_method ile aynı yoldan, kullanıcının yetkileriyle yapılır.
+        Dönen A2UI mesajları yalnızca ilgili kartı yerinde günceller.
+        """
+        A2ui = self.env['mcp.a2ui']
+        A2ui._check_button(model, method)
+        self._tool_call_method(model, method, ids=[res_id])
+        record = self._model(model).browse(res_id)
+        return [
+            {"type": "text", "text": f"{method} done on {model} {res_id}."},
+            A2ui._resource(A2ui._record_messages(record)),
+        ]
 
     # ------------------------------------------------------------------
     # Reflection helpers

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Odoo</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: var(--font-sans, system-ui, sans-serif);
+      }
+      body {
+        margin: 0;
+        padding: 8px;
+        background: transparent;
+      }
+      #status {
+        margin: 0 0 8px;
+        font-size: 13px;
+        opacity: 0.75;
+      }
+      #status.error {
+        color: #c0392b;
+        opacity: 1;
+      }
+      #status:empty {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="status" role="status">Loading…</p>
+    <div id="surface"></div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
