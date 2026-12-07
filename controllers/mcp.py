@@ -84,12 +84,14 @@ class McpController(http.Controller):
                 _error(None, -32000, "User is not a member of the MCP User group."), status=403)
         origin = request.httprequest.headers.get('Origin')
         if origin and not request.env['mcp.server']._origin_allowed(origin, request.httprequest.host_url):
+            _logger.warning("MCP request rejected: origin %s is not allowed", origin)
             return self._json_response(_error(None, -32600, "Origin not allowed."), status=403)
         try:
             body = json.loads(request.httprequest.get_data())
         except ValueError:
             return self._json_response(_error(None, -32700, "Parse error"), status=400)
 
+        self._log_request(body, origin)
         if isinstance(body, list):
             if any(_is_modern(message) for message in body):
                 return self._json_response(
@@ -105,6 +107,23 @@ class McpController(http.Controller):
         if response is None:
             return request.make_response('', status=202)
         return self._json_response(response)
+
+    @staticmethod
+    def _log_request(body, origin):
+        """Gelen her MCP isteğini tek satırla günlüğe yazar: yöntem, hedef (araç adı ya da kaynak adresi), sürüm ve Origin.
+
+        Bir istemci gömülü ekranı açamadığında, kaynağı (resources/read) gerçekten isteyip istemediği
+        ve hangi adresle istediği sunucu günlüğünden buradan anlaşılır. Argümanlar yazılmaz.
+        """
+        for message in body if isinstance(body, list) else [body]:
+            if not isinstance(message, dict):
+                continue
+            params = message.get('params') if isinstance(message.get('params'), dict) else {}
+            meta = params.get('_meta') if isinstance(params.get('_meta'), dict) else {}
+            _logger.info(
+                "MCP request %s target=%s version=%s origin=%s uid=%s",
+                message.get('method'), params.get('name') or params.get('uri') or '-',
+                meta.get(META_PROTOCOL_VERSION) or params.get('protocolVersion') or '-', origin or '-', request.env.uid)
 
     @staticmethod
     def _json_response(payload, status=200):

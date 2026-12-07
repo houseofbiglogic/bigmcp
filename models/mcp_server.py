@@ -64,6 +64,11 @@ UI_RESOURCE_URI = f"{UI_RESOURCE_PREFIX}-{get_manifest('bigmcp')['version']}"
 UI_MIME_TYPE = "text/html;profile=mcp-app"
 # Uygulamanın derlenmiş hali; kaynağı a2ui_app/ klasöründedir ve "npm run build" ile buraya üretilir.
 UI_RESOURCE_FILE = "bigmcp/static/a2ui/index.html"
+# Tanılama ekranı: hiçbir kütüphane içermeyen çok küçük bir MCP App. ui_test aracı bunu açar; böylece bir
+# istemcide ekran açılmadığında sorunun asıl uygulamada mı yoksa istemci/sunucu hattında mı olduğu ayırt edilir.
+UI_TEST_PREFIX = "ui://bigmcp/test"
+UI_TEST_URI = f"{UI_TEST_PREFIX}-{get_manifest('bigmcp')['version']}"
+UI_TEST_FILE = "bigmcp/static/a2ui/test.html"
 
 INSTRUCTIONS = """You are connected to an Odoo ERP through its ORM.
 Workflow: list_models -> describe_model -> (describe_method) -> search_read / call_method.
@@ -212,6 +217,15 @@ TOOLS = [
         "annotations": {"readOnlyHint": False},
         "_meta": {"ui": {"visibility": ["app"]}},
     },
+    {
+        "name": "ui_test",
+        "title": "Test embedded views",
+        "description": "Diagnostic: opens a minimal embedded view to check that this client can display BigMCP's "
+                       "embedded screens. Use it only when the user asks to test the embedded view.",
+        "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
+        "annotations": {"readOnlyHint": True},
+        "_meta": {"ui": {"resourceUri": UI_TEST_URI, "visibility": ["model"]}, "ui/resourceUri": UI_TEST_URI},
+    },
 ]
 TOOLS_BY_NAME = {tool['name']: tool for tool in TOOLS}
 
@@ -295,6 +309,12 @@ class McpServer(models.AbstractModel):
             "title": "Odoo records view",
             "description": "Embedded view that renders Odoo records and their action buttons.",
             "mimeType": UI_MIME_TYPE,
+        }, {
+            "uri": UI_TEST_URI,
+            "name": "bigmcp-view-test",
+            "title": "Embedded view test",
+            "description": "Minimal embedded view used by the ui_test diagnostic tool.",
+            "mimeType": UI_MIME_TYPE,
         }]
 
     def _read_resource(self, uri):
@@ -304,9 +324,13 @@ class McpServer(models.AbstractModel):
         uygulamayı döndürür), böylece eski bir araç listesini tutan istemci kırılmaz.
         Bilinmeyen bir adres istenirse McpInvalidParams fırlatır.
         """
-        if not uri.startswith(UI_RESOURCE_PREFIX):
+        if uri.startswith(UI_TEST_PREFIX):
+            path = UI_TEST_FILE
+        elif uri.startswith(UI_RESOURCE_PREFIX):
+            path = UI_RESOURCE_FILE
+        else:
             raise McpInvalidParams(f"Unknown resource: {uri}")
-        with file_open(UI_RESOURCE_FILE) as html_file:
+        with file_open(path) as html_file:
             return {"contents": [{"uri": uri, "mimeType": UI_MIME_TYPE, "text": html_file.read()}]}
 
     def _cache_hints(self):
@@ -440,6 +464,14 @@ class McpServer(models.AbstractModel):
             {"type": "text", "text": self._truncate(_json_dumps(summary))},
             A2ui._resource(A2ui._list_messages(records, total)),
         ]
+
+    def _tool_ui_test(self):
+        """Tanılama aracı: yalnızca kısa bir metin döndürür; asıl iş, araca bağlı küçük test ekranının açılmasıdır.
+
+        Test ekranı açılıyorsa istemci ile sunucu arasındaki MCP Apps hattı sağlamdır ve sorun asıl
+        uygulamada ya da onun araç sonucunda aranmalıdır; açılmıyorsa sorun hattın kendisindedir.
+        """
+        return [{"type": "text", "text": "Embedded view test sent. The view should read 'BigMCP embedded view works'."}]
 
     def _tool_odoo_action(self, model, res_id, method):
         """Karttaki bir butonu kayıt üzerinde çalıştırır ve kartın güncel halini döndürür.

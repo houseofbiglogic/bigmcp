@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'BigMCP - Odoo MCP Server',
-    'version': '19.0.2.0.5',
+    'version': '19.0.2.0.6',
     'category': 'Biglogic',
     'summary': 'Expose the whole Odoo ORM to AI assistants over the Model Context Protocol',
     # No 'description': Odoo renders README.rst as the module description.

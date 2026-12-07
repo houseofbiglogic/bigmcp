@@ -8,7 +8,7 @@ from odoo.tests import HttpCase, TransactionCase, tagged
 from odoo.addons.bigmcp.controllers.mcp import CAPABILITIES, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO
 from odoo.addons.bigmcp.models.mcp_a2ui import A2UI_MIME_TYPE, CARD_LAYOUTS
 from odoo.addons.bigmcp.models.mcp_server import (
-    INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_PREFIX, UI_RESOURCE_URI, McpInvalidParams,
+    INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_PREFIX, UI_RESOURCE_URI, UI_TEST_URI, McpInvalidParams,
 )
 
 
@@ -280,7 +280,8 @@ class TestMcpTools(TransactionCase):
 
     def test_ui_resource(self):
         """HTML uygulaması kaynak olarak ilan edilir ve MCP Apps MIME türüyle okunur; bilinmeyen adres reddedilir."""
-        self.assertEqual([resource['uri'] for resource in self.server._resource_definitions()], [UI_RESOURCE_URI])
+        self.assertEqual([resource['uri'] for resource in self.server._resource_definitions()],
+                         [UI_RESOURCE_URI, UI_TEST_URI])
         content = self.server._read_resource(UI_RESOURCE_URI)['contents'][0]
         self.assertEqual(content['mimeType'], UI_MIME_TYPE)
         self.assertIn('<!doctype html>', content['text'].lower())
@@ -289,6 +290,17 @@ class TestMcpTools(TransactionCase):
         self.assertEqual(self.server._read_resource(UI_RESOURCE_PREFIX)['contents'][0]['uri'], UI_RESOURCE_PREFIX)
         with self.assertRaises(McpInvalidParams):
             self.server._read_resource('ui://bigmcp/unknown')
+
+    def test_ui_test_tool(self):
+        """Tanılama aracı küçük test ekranına bağlıdır; ekran kütüphanesiz, kendi başına el sıkışan bir HTML'dir."""
+        tools = {tool['name']: tool for tool in self.server._tool_definitions()}
+        self.assertEqual(tools['ui_test']['_meta']['ui']['resourceUri'], UI_TEST_URI)
+        result = self.server._call_tool('ui_test', {})
+        self.assertFalse(result.get('isError'))
+        self.assertEqual(result['content'][0]['type'], 'text')
+        html = self.server._read_resource(UI_TEST_URI)['contents'][0]['text']
+        self.assertIn('ui/initialize', html)
+        self.assertLess(len(html), 5000)
 
 
 @tagged('post_install', '-at_install')
@@ -321,7 +333,7 @@ class TestMcpLegacyEndpoint(HttpCase):
         """El sıkışma kaynak ve arayüz yeteneklerini ilan eder; HTML uygulaması listelenir ve okunur."""
         self.assertEqual(self._rpc('initialize').json()['result']['capabilities'], CAPABILITIES)
         resources = self._rpc('resources/list').json()['result']['resources']
-        self.assertEqual([resource['uri'] for resource in resources], [UI_RESOURCE_URI])
+        self.assertEqual([resource['uri'] for resource in resources], [UI_RESOURCE_URI, UI_TEST_URI])
         content = self._rpc('resources/read', {'uri': UI_RESOURCE_URI}).json()['result']['contents'][0]
         self.assertEqual(content['mimeType'], UI_MIME_TYPE)
         self.assertEqual(self._rpc('resources/read', {'uri': 'ui://nope'}).json()['error']['code'], -32602)

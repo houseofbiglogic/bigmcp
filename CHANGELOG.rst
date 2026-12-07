@@ -2,6 +2,18 @@
 Changelog
 =========
 
+19.0.2.0.6 (2026-12-07)
+=======================
+
+- **Gömülü ekran tanılama aracı.** Yeni ``ui_test`` aracı, hiçbir kütüphane
+  içermeyen çok küçük bir test ekranı açar. Bir istemcide kart ekranı
+  açılmadığında sorunun asıl uygulamada mı yoksa istemci ile sunucu
+  arasındaki hatta mı olduğu böylece ayırt edilir.
+- Sunucu, gelen her MCP isteğini Odoo günlüğüne tek satırla yazar: yöntem,
+  araç adı ya da kaynak adresi, protokol sürümü ve Origin (argümanlar
+  yazılmaz). İzin verilmeyen Origin nedeniyle reddedilen istekler uyarı
+  olarak kaydedilir.
+
 19.0.2.0.5 (2026-12-07)
 =======================
 
