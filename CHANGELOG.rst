@@ -2,6 +2,19 @@
 Changelog
 =========
 
+19.0.2.0.9 (2026-12-07)
+=======================
+
+- **Araç sonuçları artık kesilmez.** Bir aracın cevabı ne kadar büyük olursa
+  olsun asistana tam olarak gider; "Truncated… ask for fewer fields" notu
+  kalktı. Böylece ``bigmcp.max_result_tokens`` parametresi 0 olduğunda her
+  sonucun boş dönmesi sorunu da ortadan kalktı.
+- Ayarlardaki **MCP Result Limit (tokens)** alanı kaldırıldı. Veritabanında
+  kalan ``bigmcp.max_result_tokens`` sistem parametresi artık kullanılmaz,
+  dilerseniz silebilirsiniz.
+- ``_call_tool`` artık sonuç sınırı argümanı almaz; bu modülü kullanan
+  bigai'nin de aynı anda güncellenmesi gerekir.
+
 19.0.2.0.8 (2026-12-07)
 =======================
 

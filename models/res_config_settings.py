@@ -1,18 +1,12 @@
 # -*- coding: utf-8 -*-
 from odoo import fields, models
 
-from .mcp_server import DEFAULT_CACHE_TTL_MINUTES, DEFAULT_MAX_RESULT_TOKENS
+from .mcp_server import DEFAULT_CACHE_TTL_MINUTES
 
 
 class ResConfigSettings(models.TransientModel):
     _inherit = 'res.config.settings'
 
-    bigmcp_max_result_tokens = fields.Integer(
-        string="MCP Result Limit (tokens)",
-        config_parameter='bigmcp.max_result_tokens',
-        default=DEFAULT_MAX_RESULT_TOKENS,
-        help="Largest result one MCP tool call may return to the assistant; longer results are cut. "
-             "Tokens are estimated at 3 characters each.")
     bigmcp_cache_ttl_minutes = fields.Integer(
         string="MCP Cache Duration (minutes)",
         config_parameter='bigmcp.cache_ttl_minutes',

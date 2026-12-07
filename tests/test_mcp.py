@@ -124,17 +124,6 @@ class TestMcpTools(TransactionCase):
             'model': 'res.partner', 'method': 'search_count', 'args': [[['id', '=', partner.id]]]})
         self.assertEqual(result['content'][0]['text'], '1')
 
-    def test_oversized_result_is_truncated(self):
-        """A result above the configured token limit is cut there and ends with the narrowing hint."""
-        self.env['ir.config_parameter'].set_param('bigmcp.max_result_tokens', 10)
-        text = self.server._call_tool('list_models', {})['content'][0]['text']
-        self.assertEqual(text.index('\n[Truncated'), 30)
-
-    def test_result_limit_argument(self):
-        """A caller's token cap applies instead of the configured one."""
-        text = self.server._call_tool('list_models', {}, max_result_tokens=10)['content'][0]['text']
-        self.assertEqual(text.index('\n[Truncated'), 30)
-
     def test_notes_section_apart_from_instructions(self):
         """The static workflow text and the global notes are available apart and compose the instructions."""
         notes = self.server._notes_section()

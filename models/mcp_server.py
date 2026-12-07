@@ -16,10 +16,6 @@ _logger = logging.getLogger(__name__)
 
 # Attributes of fields_get() worth sending to an assistant; falsy values are dropped.
 FIELD_ATTRIBUTES = ('type', 'string', 'help', 'required', 'readonly', 'relation', 'selection')
-# Upper bound of one tool result when the 'bigmcp.max_result_tokens' parameter is not set.
-DEFAULT_MAX_RESULT_TOKENS = 25000
-# There is no tokenizer on the server: tokens are estimated, on the safe side for JSON.
-CHARS_PER_TOKEN = 3
 # How long clients may reuse server/discover and tools/list results when 'bigmcp.cache_ttl_minutes' is not set.
 DEFAULT_CACHE_TTL_MINUTES = 10
 # Generic ORM methods that never change data; with @api.readonly they tell which call_method calls are harmless.
@@ -285,11 +281,8 @@ class McpServer(models.AbstractModel):
             return True
         return model in self.env and self._is_readonly_method(self.env[model], method)
 
-    def _call_tool(self, name, arguments, max_result_tokens=None):
-        """Validate the arguments, run the tool inside a savepoint and wrap the outcome as an MCP result.
-
-        A caller may cap the result below the configured limit (e.g. for a model priced by prompt size).
-        """
+    def _call_tool(self, name, arguments):
+        """Validate the arguments, run the tool inside a savepoint and wrap the outcome as an MCP result."""
         tool = TOOLS_BY_NAME.get(name)
         if tool is None:
             raise McpInvalidParams(f"Unknown tool: {name}")
@@ -307,7 +300,7 @@ class McpServer(models.AbstractModel):
             # Arayüz araçları sonucun tamamını kendileri kurar: model için metin (content) ve
             # iframe uygulaması için A2UI mesajları (structuredContent).
             return result
-        return {"content": [{"type": "text", "text": self._truncate(_json_dumps(result), max_result_tokens)}]}
+        return {"content": [{"type": "text", "text": _json_dumps(result)}]}
 
     def _resource_definitions(self):
         """resources/list ile ilan edilen kaynaklar: yalnızca A2UI ekranlarını çizen MCP Apps HTML uygulaması."""
@@ -357,18 +350,6 @@ class McpServer(models.AbstractModel):
         base_url = self.env['ir.config_parameter'].sudo().get_param('web.base.url', '')
         own = {own_origin.rstrip('/').lower(), base_url.rstrip('/').lower()}
         return origin.rstrip('/').lower() in own | allowed
-
-    def _truncate(self, text, max_tokens=None):
-        """Cut a tool result above the token limit (the caller's, else the configured one) and tell the assistant how to narrow the request."""
-        # Settings drops the parameter when the field is emptied or set to 0: the default applies again.
-        max_tokens = max_tokens or int(self.env['ir.config_parameter'].sudo().get_param(
-            'bigmcp.max_result_tokens', DEFAULT_MAX_RESULT_TOKENS))
-        max_chars = max_tokens * CHARS_PER_TOKEN
-        if len(text) <= max_chars:
-            return text
-        return (f"{text[:max_chars]}\n[Truncated: the result is about {len(text) // CHARS_PER_TOKEN} tokens, "
-                f"only the first {max_tokens} are shown. The call itself completed, do not repeat it as is: "
-                "ask for fewer fields or fewer records.]")
 
     # ------------------------------------------------------------------
     # Tools
@@ -475,7 +456,7 @@ class McpServer(models.AbstractModel):
         messages = A2ui._list_messages(records, total)
         return {
             "content": [
-                {"type": "text", "text": self._truncate(_json_dumps(summary))},
+                {"type": "text", "text": _json_dumps(summary)},
                 {"type": "resource", "resource": {
                     "uri": A2UI_RESOURCE_URI, "mimeType": A2UI_MIME_TYPE, "text": _json_dumps(messages)}},
             ],
