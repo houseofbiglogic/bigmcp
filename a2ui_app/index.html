@@ -31,6 +31,17 @@
   <body>
     <p id="status" role="status">Loading…</p>
     <div id="surface"></div>
+    <script>
+      // Safety net: a failure while the app loads or runs is shown here instead of leaving a blank frame.
+      function showFailure(event) {
+        var reason = event.reason || event.error || event.message;
+        var status = document.getElementById('status');
+        status.textContent = 'Odoo view error: ' + ((reason && reason.message) || reason);
+        status.className = 'error';
+      }
+      window.addEventListener('error', showFailure);
+      window.addEventListener('unhandledrejection', showFailure);
+    </script>
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

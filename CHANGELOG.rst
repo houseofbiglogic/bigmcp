@@ -2,6 +2,17 @@
 Changelog
 =========
 
+19.0.2.0.4 (2026-12-07)
+=======================
+
+- Gömülü kart ekranı, Claude'un MCP Apps kılavuzunun doğrulandığı
+  ``@modelcontextprotocol/ext-apps`` **1.x** serisiyle (1.7.5) yeniden
+  derlendi. Claude Desktop'ta kartların yerine çıkan "There was a problem
+  displaying content" uyarısına karşı yapılan düzeltme denemesidir; ekranın
+  HTML dosyası da yaklaşık 1 MB'tan 840 KB'a indi.
+- Gömülü ekran yüklenirken ya da çalışırken hata oluşursa artık boş çerçeve
+  yerine hata metni ekranın içinde gösterilir.
+
 19.0.2.0.3 (2026-12-07)
 =======================
 
