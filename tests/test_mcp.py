@@ -416,6 +416,14 @@ class TestMcpModernEndpoint(HttpCase):
         self.assertEqual(result['ttlMs'], 180000)
         self.assertIn('call_method', [t['name'] for t in result['tools']])
 
+    def test_resources_read_is_cacheable(self):
+        """Modern resources/read sonucu HTML'i ve zorunlu önbellek alanlarını (ttlMs, cacheScope) birlikte taşır."""
+        result = self._rpc('resources/read', {'uri': UI_TEST_URI}).json()['result']
+        self.assertEqual(result['contents'][0]['mimeType'], UI_MIME_TYPE)
+        self.assertEqual(result['ttlMs'], 10 * 60000)
+        self.assertEqual(result['cacheScope'], 'public')
+        self.assertEqual(result['resultType'], 'complete')
+
     def test_tools_call(self):
         """A modern tool call returns MCP content tagged as complete."""
         result = self._rpc('tools/call', {'name': 'list_models', 'arguments': {'query': 'res.users'}}).json()['result']

@@ -19,6 +19,8 @@ DEFAULT_LEGACY_VERSION = "2025-06-18"
 META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
 META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+# MCP Apps (gömülü ekran) uzantısının adı: sunucu bunu ilan eder, ekranı çizebilen istemci de kendi yeteneklerinde bildirir.
+UI_EXTENSION = "io.modelcontextprotocol/ui"
 # The server version follows the module version so it never drifts from the manifest.
 SERVER_INFO = {"name": "odoo-bigmcp", "version": get_manifest('bigmcp')['version']}
 # Error codes reserved by the MCP specification (2026-07-28).
@@ -30,7 +32,7 @@ UNSUPPORTED_PROTOCOL_VERSION = -32022
 CAPABILITIES = {
     "tools": {},
     "resources": {},
-    "extensions": {"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]}},
+    "extensions": {UI_EXTENSION: {"mimeTypes": ["text/html;profile=mcp-app"]}},
 }
 
 
@@ -110,20 +112,29 @@ class McpController(http.Controller):
 
     @staticmethod
     def _log_request(body, origin):
-        """Gelen her MCP isteğini tek satırla günlüğe yazar: yöntem, hedef (araç adı ya da kaynak adresi), sürüm ve Origin.
+        """Gelen her MCP isteğini tek satırla günlüğe yazar: yöntem, hedef (araç adı ya da kaynak adresi), sürüm,
+        istemcinin gömülü ekran desteği ve Origin.
 
         Bir istemci gömülü ekranı açamadığında, kaynağı (resources/read) gerçekten isteyip istemediği
         ve hangi adresle istediği sunucu günlüğünden buradan anlaşılır. Argümanlar yazılmaz.
+        "ui" alanı istemcinin bildirdiği MCP Apps uzantısını gösterir: modern istekte her isteğin
+        _meta'sındaki clientCapabilities'ten, eski dönemde yalnızca initialize'daki capabilities'ten okunur.
+        "-" istemcinin o istekte hiç yetenek bildirmediği, "none" ise yetenek bildirip ekran uzantısını
+        bildirmediği anlamına gelir; ikincisi istemcinin bu bağlantıda ekran çizmeyeceğini gösterir.
         """
         for message in body if isinstance(body, list) else [body]:
             if not isinstance(message, dict):
                 continue
             params = message.get('params') if isinstance(message.get('params'), dict) else {}
             meta = params.get('_meta') if isinstance(params.get('_meta'), dict) else {}
+            capabilities = meta.get(META_CLIENT_CAPABILITIES) or params.get('capabilities')
+            extensions = capabilities.get('extensions') if isinstance(capabilities, dict) else None
+            ui = (extensions or {}).get(UI_EXTENSION, 'none') if isinstance(capabilities, dict) else '-'
             _logger.info(
-                "MCP request %s target=%s version=%s origin=%s uid=%s",
+                "MCP request %s target=%s version=%s ui=%s origin=%s uid=%s",
                 message.get('method'), params.get('name') or params.get('uri') or '-',
-                meta.get(META_PROTOCOL_VERSION) or params.get('protocolVersion') or '-', origin or '-', request.env.uid)
+                meta.get(META_PROTOCOL_VERSION) or params.get('protocolVersion') or '-', ui, origin or '-',
+                request.env.uid)
 
     @staticmethod
     def _json_response(payload, status=200):
@@ -264,10 +275,19 @@ class McpController(http.Controller):
         """Kaynak listesi, önbellek ipuçlarıyla birlikte."""
         return {**self._resources_list(params), **request.env['mcp.server']._cache_hints()}
 
+    def _resources_read_modern(self, params):
+        """Kaynak içeriği, önbellek ipuçlarıyla (ttlMs, cacheScope) birlikte.
+
+        2026-07-28 sürümünde resources/read sonucu önbelleğe alınabilir bir sonuçtur ve bu iki alan
+        zorunludur; eksik olursa sıkı doğrulama yapan bir istemci (claude.ai modern protokolle bağlanıyor)
+        HTML'i reddedip gömülü ekranı açmayabilir. Eski dönemdeki resources/read bu alanları taşımaz.
+        """
+        return {**self._resources_read(params), **request.env['mcp.server']._cache_hints()}
+
     _MODERN_HANDLERS = {
         'server/discover': _discover,
         'tools/list': _tools_list_modern,
         'tools/call': _tools_call,
         'resources/list': _resources_list_modern,
-        'resources/read': _resources_read,
+        'resources/read': _resources_read_modern,
     }

@@ -2,6 +2,19 @@
 Changelog
 =========
 
+19.0.2.0.10 (2026-12-07)
+========================
+
+- **Gömülü ekranın HTML'i modern protokolde eksiksiz döner.** 2026-07-28
+  sürümüyle bağlanan istemcilere (claude.ai) ``resources/read`` cevabı artık
+  zorunlu önbellek alanlarını (``ttlMs``, ``cacheScope``) da taşır. Bu
+  alanların eksikliği, Claude'un ekranı açmamasının olası nedenlerinden
+  biriydi.
+- MCP istek günlüğünde istemcinin gömülü ekran desteği görünür: her satırda
+  ``ui=`` alanı istemcinin bildirdiği MCP Apps uzantısını gösterir
+  (``none``: istemci ekran desteği bildirmiyor, ``-``: istekte yetenek
+  bilgisi yok).
+
 19.0.2.0.9 (2026-12-07)
 =======================
 
