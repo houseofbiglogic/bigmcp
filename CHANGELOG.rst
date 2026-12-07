@@ -2,6 +2,21 @@
 Changelog
 =========
 
+19.0.2.0.5 (2026-12-07)
+=======================
+
+- Gömülü kart ekranının kaynak adresi artık modül sürümünü taşır
+  (``ui://bigmcp/a2ui-<sürüm>``). Claude ekranın HTML'ini adrese göre
+  önbelleğe aldığından, her sürüm yeni bir adres ilan eder ve güncel ekran
+  yeniden yüklenir; önceki sürümlerin adresleri de okunmaya devam eder.
+- ``odoo_show`` araç tanımı, yalnızca eski biçimi okuyan istemciler için
+  ``ui/resourceUri`` anahtarını da taşır. İki değişiklik de Claude'da
+  kartların yerine çıkan "There was a problem displaying content" uyarısına
+  karşı yapılan düzeltme denemesidir.
+- **Kartlardaki metinler Markdown olarak çizilir** (``@a2ui/markdown-it``).
+  Kayıt verisindeki ``*``, ``_``, ``#`` gibi karakterler biçimlendirme olarak
+  yorumlanabilir.
+
 19.0.2.0.4 (2026-12-07)
 =======================
 

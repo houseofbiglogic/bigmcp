@@ -11,7 +11,9 @@ import {
   applyHostFonts,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps/app-with-deps';
-import {basicCatalog} from '@a2ui/lit/v0_9'; // also registers <a2ui-surface>
+import {Context, basicCatalog} from '@a2ui/lit/v0_9'; // also registers <a2ui-surface>
+import {renderMarkdown} from '@a2ui/markdown-it';
+import {ContextProvider} from '@lit/context';
 import {MessageProcessor} from '@a2ui/web_core/v0_9';
 
 const A2UI_MIME_TYPE = 'application/a2ui+json';
@@ -78,6 +80,12 @@ function applyHostContext(context) {
     applyHostFonts(context.styles.css.fonts);
   }
 }
+
+// Text components render Markdown through the renderer provided to everything below the surface container.
+new ContextProvider(surfaceElement, {
+  context: Context.markdown,
+  initialValue: (value, options) => Promise.resolve(renderMarkdown(value, options)),
+});
 
 const processor = new MessageProcessor([basicCatalog], onAction);
 processor.onSurfaceCreated(surface => {

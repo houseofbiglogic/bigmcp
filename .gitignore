@@ -163,3 +163,5 @@ cython_debug/
 
 # A2UI app build dependencies
 node_modules/
+# Local test host generated for manual browser checks
+a2ui_app/dev_host.html

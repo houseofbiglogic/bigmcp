@@ -8,7 +8,7 @@ from odoo.tests import HttpCase, TransactionCase, tagged
 from odoo.addons.bigmcp.controllers.mcp import CAPABILITIES, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO
 from odoo.addons.bigmcp.models.mcp_a2ui import A2UI_MIME_TYPE, CARD_LAYOUTS
 from odoo.addons.bigmcp.models.mcp_server import (
-    INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_URI, McpInvalidParams,
+    INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_PREFIX, UI_RESOURCE_URI, McpInvalidParams,
 )
 
 
@@ -213,7 +213,8 @@ class TestMcpTools(TransactionCase):
     def test_ui_tools_are_declared_for_mcp_apps(self):
         """odoo_show modele görünür ve HTML kaynağına bağlıdır; odoo_action yalnızca uygulamaya görünür."""
         tools = {tool['name']: tool for tool in self.server._tool_definitions()}
-        self.assertEqual(tools['odoo_show']['_meta']['ui'], {'resourceUri': UI_RESOURCE_URI, 'visibility': ['model']})
+        self.assertEqual(tools['odoo_show']['_meta'], {
+            'ui': {'resourceUri': UI_RESOURCE_URI, 'visibility': ['model']}, 'ui/resourceUri': UI_RESOURCE_URI})
         self.assertEqual(tools['odoo_action']['_meta']['ui'], {'visibility': ['app']})
 
     def test_odoo_show_returns_summary_and_a2ui(self):
@@ -283,6 +284,9 @@ class TestMcpTools(TransactionCase):
         content = self.server._read_resource(UI_RESOURCE_URI)['contents'][0]
         self.assertEqual(content['mimeType'], UI_MIME_TYPE)
         self.assertIn('<!doctype html>', content['text'].lower())
+        # Adres sürümlüdür (Claude adrese göre önbelleğe alır); önceki sürümlerin adresleri de okunabilir.
+        self.assertTrue(UI_RESOURCE_URI.startswith(f'{UI_RESOURCE_PREFIX}-'))
+        self.assertEqual(self.server._read_resource(UI_RESOURCE_PREFIX)['contents'][0]['uri'], UI_RESOURCE_PREFIX)
         with self.assertRaises(McpInvalidParams):
             self.server._read_resource('ui://bigmcp/unknown')
 

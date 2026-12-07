@@ -9,7 +9,9 @@
   },
   "dependencies": {
     "@a2ui/lit": "0.17.0",
+    "@a2ui/markdown-it": "0.2.5",
     "@a2ui/web_core": "0.17.0",
+    "@lit/context": "^1.1.6",
     "@modelcontextprotocol/ext-apps": "1.7.5"
   },
   "devDependencies": {

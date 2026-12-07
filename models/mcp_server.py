@@ -5,6 +5,7 @@ import logging
 
 from odoo import models
 from odoo.exceptions import UserError
+from odoo.modules.module import get_manifest
 from odoo.service.model import call_kw, get_public_method
 from odoo.tools import file_open, json_default
 
@@ -56,7 +57,10 @@ DOMAIN_SCHEMA = {
 }
 
 # MCP Apps: Claude'un sandbox iframe içinde açtığı tek dosyalık HTML uygulamasının kaynak adresi ve MIME türü.
-UI_RESOURCE_URI = "ui://bigmcp/a2ui"
+# Adres modül sürümünü taşır: Claude HTML'i adrese göre önbelleğe alır ve aynı adresi yeniden okumaz,
+# bu yüzden her sürüm yeni bir adres ilan eder. Önekle başlayan eski adresler de okunmaya devam eder.
+UI_RESOURCE_PREFIX = "ui://bigmcp/a2ui"
+UI_RESOURCE_URI = f"{UI_RESOURCE_PREFIX}-{get_manifest('bigmcp')['version']}"
 UI_MIME_TYPE = "text/html;profile=mcp-app"
 # Uygulamanın derlenmiş hali; kaynağı a2ui_app/ klasöründedir ve "npm run build" ile buraya üretilir.
 UI_RESOURCE_FILE = "bigmcp/static/a2ui/index.html"
@@ -188,7 +192,8 @@ TOOLS = [
             "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True},
-        "_meta": {"ui": {"resourceUri": UI_RESOURCE_URI, "visibility": ["model"]}},
+        # Düz "ui/resourceUri" anahtarı, yalnızca eski biçimi okuyan host'lar için tekrarlanır.
+        "_meta": {"ui": {"resourceUri": UI_RESOURCE_URI, "visibility": ["model"]}, "ui/resourceUri": UI_RESOURCE_URI},
     },
     {
         "name": "odoo_action",
@@ -295,9 +300,11 @@ class McpServer(models.AbstractModel):
     def _read_resource(self, uri):
         """resources/read cevabı: derlenmiş tek dosyalık HTML uygulamasını metin olarak döndürür.
 
-        Host bu HTML'i sandbox iframe içinde açar. Bilinmeyen bir adres istenirse McpInvalidParams fırlatır.
+        Host bu HTML'i sandbox iframe içinde açar. Önceki sürümlerin adresleri de kabul edilir (hepsi güncel
+        uygulamayı döndürür), böylece eski bir araç listesini tutan istemci kırılmaz.
+        Bilinmeyen bir adres istenirse McpInvalidParams fırlatır.
         """
-        if uri != UI_RESOURCE_URI:
+        if not uri.startswith(UI_RESOURCE_PREFIX):
             raise McpInvalidParams(f"Unknown resource: {uri}")
         with file_open(UI_RESOURCE_FILE) as html_file:
             return {"contents": [{"uri": uri, "mimeType": UI_MIME_TYPE, "text": html_file.read()}]}
