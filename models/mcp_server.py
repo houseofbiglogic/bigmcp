@@ -2,6 +2,7 @@
 import inspect
 import json
 import logging
+import re
 
 from odoo import models
 from odoo.exceptions import UserError
@@ -58,16 +59,17 @@ DOMAIN_SCHEMA = {
 
 # MCP Apps: Claude'un sandbox iframe içinde açtığı tek dosyalık HTML uygulamasının kaynak adresi ve MIME türü.
 # Adres modül sürümünü taşır: Claude HTML'i adrese göre önbelleğe alır ve aynı adresi yeniden okumaz,
-# bu yüzden her sürüm yeni bir adres ilan eder. Önekle başlayan eski adresler de okunmaya devam eder.
-UI_RESOURCE_PREFIX = "ui://bigmcp/a2ui"
-UI_RESOURCE_URI = f"{UI_RESOURCE_PREFIX}-{get_manifest('bigmcp')['version']}"
+# bu yüzden her sürüm yeni bir adres ilan eder. Önceki sürümlerin adresleri de okunmaya devam eder
+# (UI_RESOURCE_PATTERN): sürümü ne olursa olsun "records.html" ve ilk sürümlerin "a2ui..." adresleri.
+UI_RESOURCE_URI = f"ui://bigmcp/{get_manifest('bigmcp')['version']}/records.html"
+UI_RESOURCE_PATTERN = re.compile(r"ui://bigmcp/(a2ui[\w.-]*|[\w.]+/records\.html)")
 UI_MIME_TYPE = "text/html;profile=mcp-app"
 # Uygulamanın derlenmiş hali; kaynağı a2ui_app/ klasöründedir ve "npm run build" ile buraya üretilir.
 UI_RESOURCE_FILE = "bigmcp/static/a2ui/index.html"
 # Tanılama ekranı: hiçbir kütüphane içermeyen çok küçük bir MCP App. ui_test aracı bunu açar; böylece bir
 # istemcide ekran açılmadığında sorunun asıl uygulamada mı yoksa istemci/sunucu hattında mı olduğu ayırt edilir.
-UI_TEST_PREFIX = "ui://bigmcp/test"
-UI_TEST_URI = f"{UI_TEST_PREFIX}-{get_manifest('bigmcp')['version']}"
+UI_TEST_URI = f"ui://bigmcp/{get_manifest('bigmcp')['version']}/test.html"
+UI_TEST_PATTERN = re.compile(r"ui://bigmcp/(test[\w.-]*|[\w.]+/test\.html)")
 UI_TEST_FILE = "bigmcp/static/a2ui/test.html"
 
 INSTRUCTIONS = """You are connected to an Odoo ERP through its ORM.
@@ -297,8 +299,9 @@ class McpServer(models.AbstractModel):
             _logger.info("MCP tool %s failed: %s", name, exc)
             return {"content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True}
         if 'ui' in tool.get('_meta', {}):
-            # Arayüz araçları içerik bloklarını (model için metin + iframe için A2UI kaynağı) kendileri kurar.
-            return {"content": result}
+            # Arayüz araçları sonucun tamamını kendileri kurar: model için metin (content) ve
+            # iframe uygulaması için A2UI mesajları (structuredContent).
+            return result
         return {"content": [{"type": "text", "text": self._truncate(_json_dumps(result), max_result_tokens)}]}
 
     def _resource_definitions(self):
@@ -324,9 +327,9 @@ class McpServer(models.AbstractModel):
         uygulamayı döndürür), böylece eski bir araç listesini tutan istemci kırılmaz.
         Bilinmeyen bir adres istenirse McpInvalidParams fırlatır.
         """
-        if uri.startswith(UI_TEST_PREFIX):
+        if UI_TEST_PATTERN.fullmatch(uri):
             path = UI_TEST_FILE
-        elif uri.startswith(UI_RESOURCE_PREFIX):
+        elif UI_RESOURCE_PATTERN.fullmatch(uri):
             path = UI_RESOURCE_FILE
         else:
             raise McpInvalidParams(f"Unknown resource: {uri}")
@@ -446,10 +449,12 @@ class McpServer(models.AbstractModel):
     def _tool_odoo_show(self, model, domain=None, limit=10, order=None):
         """Kayıtları Claude'un içindeki iframe'de etkileşimli kartlar olarak gösterir (MCP Apps giriş aracı).
 
-        Sonuç iki içerik bloğudur: modelin (Claude'un) ekranda ne gösterildiğini bilmesi için kısa bir
-        JSON özeti ve iframe uygulamasının çizeceği A2UI mesajlarını taşıyan gömülü kaynak.
+        Sonucun iki parçası vardır: modelin (Claude'un) ekranda ne gösterildiğini bilmesi için kısa bir
+        JSON özeti (content) ve iframe uygulamasının çizeceği A2UI mesajları (structuredContent).
+        A2UI mesajları bilerek content içine konmaz: orası modelin bağlamına girer ve token harcar.
         Arama, çağıran kullanıcının erişim hakları ve kayıt kurallarıyla yapılır.
         """
+        self = self._with_user_locale()
         Model = self._model(model)
         domain = domain or []
         records = Model.search(domain, limit=limit, order=order)
@@ -460,10 +465,10 @@ class McpServer(models.AbstractModel):
             'total': total,
             'records': [{'id': record.id, **A2ui._record_values(record, layout)} for record in records],
         }
-        return [
-            {"type": "text", "text": self._truncate(_json_dumps(summary))},
-            A2ui._resource(A2ui._list_messages(records, total)),
-        ]
+        return {
+            "content": [{"type": "text", "text": self._truncate(_json_dumps(summary))}],
+            "structuredContent": {"a2ui": A2ui._list_messages(records, total)},
+        }
 
     def _tool_ui_test(self):
         """Tanılama aracı: yalnızca kısa bir metin döndürür; asıl iş, araca bağlı küçük test ekranının açılmasıdır.
@@ -471,7 +476,8 @@ class McpServer(models.AbstractModel):
         Test ekranı açılıyorsa istemci ile sunucu arasındaki MCP Apps hattı sağlamdır ve sorun asıl
         uygulamada ya da onun araç sonucunda aranmalıdır; açılmıyorsa sorun hattın kendisindedir.
         """
-        return [{"type": "text", "text": "Embedded view test sent. The view should read 'BigMCP embedded view works'."}]
+        return {"content": [
+            {"type": "text", "text": "Embedded view test sent. The view should read 'BigMCP embedded view works'."}]}
 
     def _tool_odoo_action(self, model, res_id, method):
         """Karttaki bir butonu kayıt üzerinde çalıştırır ve kartın güncel halini döndürür.
@@ -480,14 +486,25 @@ class McpServer(models.AbstractModel):
         olarak tanımlı olmalıdır; çağrı call_method ile aynı yoldan, kullanıcının yetkileriyle yapılır.
         Dönen A2UI mesajları yalnızca ilgili kartı yerinde günceller.
         """
+        self = self._with_user_locale()
         A2ui = self.env['mcp.a2ui']
         A2ui._check_button(model, method)
         self._tool_call_method(model, method, ids=[res_id])
         record = self._model(model).browse(res_id)
-        return [
-            {"type": "text", "text": f"{method} done on {model} {res_id}."},
-            A2ui._resource(A2ui._record_messages(record)),
-        ]
+        return {
+            "content": [{"type": "text", "text": f"{method} done on {model} {res_id}."}],
+            "structuredContent": {"a2ui": A2ui._record_messages(record)},
+        }
+
+    def _with_user_locale(self):
+        """Ortamı, bağlanan kullanıcının dili ve saat dilimiyle döndürür.
+
+        API anahtarıyla gelen isteklerde bağlamda dil bulunmaz ve her şey İngilizce üretilir. Kartlar
+        kullanıcının göreceği bir ekran olduğundan alan etiketleri, seçim değerleri, tarihler ve
+        tutarlar onun Odoo tercihleriyle biçimlenmelidir.
+        """
+        user = self.env.user
+        return self.with_context(lang=user.lang, tz=user.tz)
 
     # ------------------------------------------------------------------
     # Reflection helpers

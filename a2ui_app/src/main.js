@@ -16,8 +16,6 @@ import {renderMarkdown} from '@a2ui/markdown-it';
 import {ContextProvider} from '@lit/context';
 import {MessageProcessor} from '@a2ui/web_core/v0_9';
 
-const A2UI_MIME_TYPE = 'application/a2ui+json';
-
 const statusElement = document.getElementById('status');
 const surfaceElement = document.getElementById('surface');
 
@@ -34,20 +32,21 @@ function resultText(result) {
     .join('\n');
 }
 
-/** Feed the A2UI messages embedded in a tool result to the renderer; show errors in the status line. */
+/**
+ * Feed the A2UI messages of a tool result to the renderer; show errors in the status line.
+ * The server sends them in structuredContent, which reaches this app but not the model's context.
+ */
 function render(result) {
   if (result.isError) {
     setStatus(resultText(result) || 'The action failed.', true);
     return;
   }
-  const block = (result.content || []).find(
-    item => item.type === 'resource' && item.resource?.mimeType === A2UI_MIME_TYPE,
-  );
-  if (!block) {
+  const messages = result.structuredContent?.a2ui;
+  if (!messages) {
     return;
   }
   try {
-    processor.processMessages(JSON.parse(block.resource.text));
+    processor.processMessages(messages);
     setStatus('');
   } catch (error) {
     console.error('[bigmcp] invalid A2UI payload', error);

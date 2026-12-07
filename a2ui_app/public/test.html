@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>BigMCP view test</title>
+    <style>
+      :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+      body { margin: 0; padding: 12px; }
+    </style>
+  </head>
+  <body>
+    <p id="out">BigMCP embedded view: connecting…</p>
+    <script>
+      // Minimal MCP App without any library: it only completes the handshake and reports what it receives.
+      var out = document.getElementById('out');
+      function post(message) { window.parent.postMessage(message, '*'); }
+      function reportSize() {
+        var root = document.documentElement;
+        post({jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: {width: root.scrollWidth, height: root.scrollHeight}});
+      }
+      window.addEventListener('message', function (event) {
+        if (event.source !== window.parent) return;
+        var message = event.data || {};
+        if (message.id === 'init') {
+          out.textContent = 'BigMCP embedded view works (handshake complete).';
+          post({jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {}});
+          reportSize();
+        } else if (message.method === 'ui/notifications/tool-result') {
+          out.textContent = 'BigMCP embedded view works (tool result received).';
+          reportSize();
+        } else if (message.id !== undefined && message.method) {
+          post({jsonrpc: '2.0', id: message.id, result: {}});
+        }
+      });
+      post({jsonrpc: '2.0', id: 'init', method: 'ui/initialize', params: {
+        protocolVersion: '2026-01-26', appInfo: {name: 'bigmcp-view-test', version: '1.0.0'}, appCapabilities: {}}});
+    </script>
+  </body>
+</html>

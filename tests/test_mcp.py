@@ -6,9 +6,9 @@ from unittest.mock import patch
 from odoo.tests import HttpCase, TransactionCase, tagged
 
 from odoo.addons.bigmcp.controllers.mcp import CAPABILITIES, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO
-from odoo.addons.bigmcp.models.mcp_a2ui import A2UI_MIME_TYPE, CARD_LAYOUTS
+from odoo.addons.bigmcp.models.mcp_a2ui import CARD_LAYOUTS
 from odoo.addons.bigmcp.models.mcp_server import (
-    INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_PREFIX, UI_RESOURCE_URI, UI_TEST_URI, McpInvalidParams,
+    INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_URI, UI_TEST_URI, McpInvalidParams,
 )
 
 
@@ -197,11 +197,13 @@ class TestMcpTools(TransactionCase):
     # MCP Apps / A2UI
     # ------------------------------------------------------------------
     def _a2ui_messages(self, result):
-        """Araç sonucundaki gömülü A2UI kaynağını bulur ve içindeki mesaj listesini döndürür."""
+        """Araç sonucunun structuredContent alanındaki A2UI mesaj listesini döndürür.
+
+        Mesajlar modelin bağlamına giren content içinde yer almamalıdır; orada yalnızca metin özeti bulunur.
+        """
         self.assertFalse(result.get('isError'), result['content'][0]['text'])
-        block = next(item for item in result['content'] if item['type'] == 'resource')
-        self.assertEqual(block['resource']['mimeType'], A2UI_MIME_TYPE)
-        return json.loads(block['resource']['text'])
+        self.assertEqual([item['type'] for item in result['content']], ['text'])
+        return result['structuredContent']['a2ui']
 
     def _partner_layout(self):
         """Testler için res.partner modeline geçici bir kart düzeni tanımlar: iki alan ve arşivleme butonu."""
@@ -286,8 +288,9 @@ class TestMcpTools(TransactionCase):
         self.assertEqual(content['mimeType'], UI_MIME_TYPE)
         self.assertIn('<!doctype html>', content['text'].lower())
         # Adres sürümlüdür (Claude adrese göre önbelleğe alır); önceki sürümlerin adresleri de okunabilir.
-        self.assertTrue(UI_RESOURCE_URI.startswith(f'{UI_RESOURCE_PREFIX}-'))
-        self.assertEqual(self.server._read_resource(UI_RESOURCE_PREFIX)['contents'][0]['uri'], UI_RESOURCE_PREFIX)
+        self.assertTrue(UI_RESOURCE_URI.endswith('/records.html'))
+        for old_uri in ('ui://bigmcp/a2ui', 'ui://bigmcp/a2ui-19.0.2.0.5', 'ui://bigmcp/19.0.2.0.7/records.html'):
+            self.assertEqual(self.server._read_resource(old_uri)['contents'][0]['uri'], old_uri)
         with self.assertRaises(McpInvalidParams):
             self.server._read_resource('ui://bigmcp/unknown')
 

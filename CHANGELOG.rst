@@ -2,6 +2,21 @@
 Changelog
 =========
 
+19.0.2.0.7 (2026-12-07)
+=======================
+
+- **Kartlar kullanıcının diliyle çizilir.** ``odoo_show`` ve ``odoo_action``
+  artık bağlanan kullanıcının Odoo dil ve saat dilimi tercihleriyle çalışır:
+  alan etiketleri, durum değerleri, tarihler ve tutarlar buna göre
+  biçimlenir.
+- Kart ekranının verisi (A2UI mesajları) araç sonucunun ``structuredContent``
+  alanında gönderilir; asistana yalnızca kısa metin özeti gider. Böylece her
+  ``odoo_show`` çağrısında ekran verisi asistanın bağlamına girip token
+  harcamaz. Gömülü ``a2ui://`` kaynağı kaldırıldı.
+- Gömülü ekranların adresleri ``ui://bigmcp/<sürüm>/records.html`` ve
+  ``.../test.html`` biçimine geçti; önceki sürümlerin adresleri okunmaya
+  devam eder. Tanılama ekranı artık her derlemede yerinde kalır.
+
 19.0.2.0.6 (2026-12-07)
 =======================
 

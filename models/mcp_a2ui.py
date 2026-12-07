@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
-import json
-
 from odoo import models
 from odoo.exceptions import UserError
-from odoo.tools import format_date, format_datetime, formatLang, json_default
+from odoo.tools import format_date, format_datetime, formatLang
 from odoo.tools.translate import LazyTranslate
 
 _lt = LazyTranslate(__name__)
@@ -12,8 +10,6 @@ _lt = LazyTranslate(__name__)
 A2UI_VERSION = "v0.9"
 # İşleyicinin temel bileşen kataloğu (Card, Column, Row, Text, Button...); createSurface mesajında bildirilir.
 A2UI_CATALOG_ID = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
-# A2UI mesajlarını taşıyan gömülü kaynağın MIME türü; iframe uygulaması araç sonucunda bu türü arar.
-A2UI_MIME_TYPE = "application/a2ui+json"
 # Tek bir ekran (surface) çizilir; kimliği sabittir, çünkü her odoo_show çağrısı kendi iframe'inde açılır.
 SURFACE_ID = "main"
 # Modele özel kart düzenleri: kartta gösterilecek alanlar ve kayıt üzerinde çalıştırılabilecek butonlar.
@@ -103,14 +99,6 @@ class McpA2ui(models.AbstractModel):
                 "surfaceId": SURFACE_ID, "path": f"/records/{self._card_id(record)}",
                 "value": self._record_values(record, layout)}},
         ]
-
-    def _resource(self, messages):
-        """A2UI mesajlarını, MCP araç sonucuna konacak gömülü kaynak (embedded resource) bloğuna sarar."""
-        return {"type": "resource", "resource": {
-            "uri": f"a2ui://{SURFACE_ID}",
-            "mimeType": A2UI_MIME_TYPE,
-            "text": json.dumps(messages, default=json_default, ensure_ascii=False, separators=(',', ':')),
-        }}
 
     # ------------------------------------------------------------------
     # Kart bileşenleri ve verisi
