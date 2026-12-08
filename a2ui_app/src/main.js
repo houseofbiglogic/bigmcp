@@ -16,9 +16,10 @@ import {renderMarkdown} from '@a2ui/markdown-it';
 import {ContextProvider} from '@lit/context';
 import {MessageProcessor} from '@a2ui/web_core/v0_9';
 
-const A2UI_MIME_TYPE = 'application/a2ui+json';
+// The entry tool this view belongs to; the view calls it again itself when the host withholds the view data.
+const ENTRY_TOOL = 'odoo_show';
 
-const statusElement =document.getElementById('status');
+const statusElement = document.getElementById('status');
 const surfaceElement = document.getElementById('surface');
 
 function setStatus(text, isError = false) {
@@ -34,38 +35,43 @@ function resultText(result) {
     .join('\n');
 }
 
-/**
- * A2UI messages of a tool result: structuredContent, or else the embedded resource copy in content
- * (Claude Desktop does not forward structuredContent to the app, ext-apps issue #696).
- */
-function a2uiMessages(result) {
-  if (result.structuredContent?.a2ui) {
-    return result.structuredContent.a2ui;
-  }
-  const block = (result.content || []).find(
-    item => item.type === 'resource' && item.resource?.mimeType === A2UI_MIME_TYPE,
-  );
-  return block ? JSON.parse(block.resource.text) : null;
-}
-
 /** Feed the A2UI messages of a tool result to the renderer; show errors in the status line. */
 function render(result) {
   if (result.isError) {
     setStatus(resultText(result) || 'The action failed.', true);
     return;
   }
+  const messages = result.structuredContent?.a2ui;
+  if (!messages) {
+    console.error('[bigmcp] tool result without A2UI messages', Object.keys(result));
+    setStatus('The tool result carries no view data.', true);
+    return;
+  }
   try {
-    const messages = a2uiMessages(result);
-    if (!messages) {
-      console.error('[bigmcp] tool result without A2UI messages', Object.keys(result));
-      setStatus('The tool result carries no view data.', true);
-      return;
-    }
     processor.processMessages(messages);
     setStatus('');
   } catch (error) {
     console.error('[bigmcp] invalid A2UI payload', error);
     setStatus(`Could not display the result: ${error.message}`, true);
+  }
+}
+
+/**
+ * Result of the entry tool, pushed by the host. The server sends the view data in structuredContent,
+ * which stays out of the model's context. Some hosts (Claude Desktop) do not forward that field to the
+ * view: the view then runs the tool again itself with the same arguments, as results of its own calls
+ * arrive complete.
+ */
+async function onToolResult(result) {
+  if (result.isError || result.structuredContent?.a2ui || !entryArguments) {
+    render(result);
+    return;
+  }
+  try {
+    render(await app.callServerTool({name: ENTRY_TOOL, arguments: entryArguments}));
+  } catch (error) {
+    console.error('[bigmcp] could not fetch the view data', error);
+    setStatus(error.message || String(error), true);
   }
 }
 
@@ -101,16 +107,25 @@ new ContextProvider(surfaceElement, {
   initialValue: (value, options) => Promise.resolve(renderMarkdown(value, options)),
 });
 
-const processor = new MessageProcessor([basicCatalog], onAction);
+// Rendering problems the processor reports without throwing (bad binding, unknown action...) are logged.
+const processor = new MessageProcessor([basicCatalog], onAction, {
+  errorHandler: error => console.error('[bigmcp] A2UI error', error),
+});
 processor.onSurfaceCreated(surface => {
   const element = document.createElement('a2ui-surface');
   element.surface = surface;
   surfaceElement.replaceChildren(element);
 });
 
+// Arguments of the entry tool call, kept for calling it again (see onToolResult).
+let entryArguments = null;
+
 const app = new App({name: 'bigmcp-a2ui', version: '1.0.0'});
 // Handlers are set before connecting so the first tool result cannot be missed.
-app.ontoolresult = render;
+app.ontoolinput = params => {
+  entryArguments = params.arguments;
+};
+app.ontoolresult = onToolResult;
 app.onhostcontextchanged = applyHostContext;
 await app.connect();
 applyHostContext(app.getHostContext());

@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 import base64
 import json
-from unittest.mock import patch
 
-from odoo.tests import HttpCase, TransactionCase, tagged
+from odoo.exceptions import ValidationError
+from odoo.fields import Command
+from odoo.tests import Form, HttpCase, TransactionCase, tagged
 
 from odoo.addons.bigmcp.controllers.mcp import CAPABILITIES, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO
-from odoo.addons.bigmcp.models.mcp_a2ui import CARD_LAYOUTS
+from odoo.addons.bigmcp.models.mcp_card_layout import MAX_DEFAULT_FIELDS
 from odoo.addons.bigmcp.models.mcp_server import (
-    A2UI_MIME_TYPE, INSTRUCTIONS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_URI, UI_TEST_URI, McpInvalidParams,
+    INSTRUCTIONS, MAX_SHOWN_RECORDS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_URI, McpInvalidParams,
 )
 
 
@@ -188,40 +189,37 @@ class TestMcpTools(TransactionCase):
     def _a2ui_messages(self, result):
         """Araç sonucunun structuredContent alanındaki A2UI mesaj listesini döndürür.
 
-        content ilk sırada metin özetini taşır. Giriş aracı (odoo_show) aynı mesajları ayrıca gömülü bir
-        kaynak bloğu olarak da gönderir (Claude Desktop structuredContent'i iframe'e iletmez); böyle bir blok
-        varsa içeriğinin structuredContent ile birebir aynı olduğu doğrulanır.
+        Mesajlar modelin bağlamına giren content içinde yer almamalıdır; orada yalnızca metin özeti bulunur.
         """
         self.assertFalse(result.get('isError'), result['content'][0]['text'])
-        self.assertEqual(result['content'][0]['type'], 'text')
-        messages = result['structuredContent']['a2ui']
-        for block in result['content'][1:]:
-            self.assertEqual(block['type'], 'resource')
-            self.assertEqual(block['resource']['mimeType'], A2UI_MIME_TYPE)
-            self.assertEqual(json.loads(block['resource']['text']), messages)
-        return messages
+        self.assertEqual([item['type'] for item in result['content']], ['text'])
+        return result['structuredContent']['a2ui']
 
     def _partner_layout(self):
-        """Testler için res.partner modeline geçici bir kart düzeni tanımlar: iki alan ve arşivleme butonu."""
-        return patch.dict(CARD_LAYOUTS, {'res.partner': {
-            'fields': ['name', 'country_id'],
-            'buttons': [{'method': 'action_archive', 'label': 'Archive', 'domain': [('active', '=', True)]}],
-        }})
+        """Testler için res.partner modeline bir kart düzeni kaydeder: iki alan ve arşivleme butonu."""
+        fields = {field.name: field.id for field in self.env['ir.model.fields'].search(
+            [('model', '=', 'res.partner'), ('name', 'in', ('name', 'country_id'))])}
+        return self.env['mcp.card.layout'].create({
+            'model_id': self.env['ir.model']._get_id('res.partner'),
+            'field_line_ids': [Command.create({'sequence': index, 'field_id': fields[name]})
+                               for index, name in enumerate(('name', 'country_id'))],
+            'button_ids': [Command.create(
+                {'method': 'action_archive', 'label': 'Archive', 'domain': "[('active', '=', True)]"})],
+        })
 
     def test_ui_tools_are_declared_for_mcp_apps(self):
-        """odoo_show modele görünür ve HTML kaynağına bağlıdır; odoo_action yalnızca uygulamaya görünür."""
+        """odoo_show modele ve (veriyi yeniden çekebilsin diye) uygulamaya görünür, HTML kaynağına bağlıdır; odoo_action yalnızca uygulamaya görünür."""
         tools = {tool['name']: tool for tool in self.server._tool_definitions()}
         self.assertEqual(tools['odoo_show']['_meta'], {
-            'ui': {'resourceUri': UI_RESOURCE_URI, 'visibility': ['model']}, 'ui/resourceUri': UI_RESOURCE_URI})
+            'ui': {'resourceUri': UI_RESOURCE_URI, 'visibility': ['model', 'app']}, 'ui/resourceUri': UI_RESOURCE_URI})
         self.assertEqual(tools['odoo_action']['_meta']['ui'], {'visibility': ['app']})
 
     def test_odoo_show_returns_summary_and_a2ui(self):
         """odoo_show, model için bir metin özeti ve kartları çizen A2UI mesajlarını birlikte döndürür."""
         partner = self.env['res.partner'].create({'name': 'A2UI Partner', 'country_id': self.env.ref('base.tr').id})
-        with self._partner_layout():
-            result = self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]})
+        self._partner_layout()
+        result = self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]})
         messages = self._a2ui_messages(result)
-        self.assertEqual([item['type'] for item in result['content']], ['text', 'resource'])
         summary = json.loads(result['content'][0]['text'])
         self.assertEqual(summary['total'], 1)
         self.assertEqual(summary['records'][0]['id'], partner.id)
@@ -232,7 +230,7 @@ class TestMcpTools(TransactionCase):
             'display_name': 'A2UI Partner', 'name': 'A2UI Partner', 'country_id': partner.country_id.display_name})
         components = {component['id']: component for component in messages[1]['updateComponents']['components']}
         self.assertEqual(components['list']['children'], [card])
-        self.assertEqual(components[f'{card}_action_archive']['action']['event'], {
+        self.assertEqual(components[f'{card}_b0']['action']['event'], {
             'name': 'odoo_action',
             'context': {'model': 'res.partner', 'res_id': partner.id, 'method': 'action_archive'},
         })
@@ -243,30 +241,72 @@ class TestMcpTools(TransactionCase):
             referenced.add(component.get('child'))
         self.assertLessEqual(set(components), referenced)
 
-    def test_odoo_show_without_layout_or_records(self):
-        """Kart düzeni olmayan model yalnızca görünen adıyla listelenir; kayıt yoksa boş liste metni çizilir."""
+    def test_odoo_show_creates_default_layout(self):
+        """Düzeni olmayan modelde ilk odoo_show, liste görünümündeki alanlardan otomatik bir düzen oluşturup kaydeder."""
+        Layout = self.env['mcp.card.layout']
+        self.assertFalse(Layout.search([('model_name', '=', 'res.partner')]))
         partner = self.env['res.partner'].create({'name': 'Plain Partner'})
         messages = self._a2ui_messages(
             self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]}))
-        self.assertEqual(messages[2]['updateDataModel']['value']['records'], {
-            f'r{partner.id}': {'display_name': 'Plain Partner'}})
+        layout = Layout.search([('model_name', '=', 'res.partner')])
+        self.assertEqual(len(layout), 1)
+        names = layout.field_line_ids.mapped('field_id.name')
+        self.assertTrue(names)
+        self.assertLessEqual(len(names), MAX_DEFAULT_FIELDS)
+        self.assertNotIn('display_name', names)
+        self.assertFalse(layout.button_ids)
+        values = messages[2]['updateDataModel']['value']['records'][f'r{partner.id}']
+        self.assertEqual(set(values), {'display_name', *names})
+        # İkinci çağrı aynı düzeni kullanır, yenisini oluşturmaz.
+        self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]})
+        self.assertEqual(Layout.search_count([('model_name', '=', 'res.partner')]), 1)
+
+    def test_layout_form_prefills_fields(self):
+        """Yönetici formda modeli seçtiğinde alan satırları otomatik düzenle dolar."""
+        form = Form(self.env['mcp.card.layout'])
+        form.model_id = self.env['ir.model']._get('res.partner')
+        layout = form.save()
+        self.assertTrue(layout.field_line_ids)
+        self.assertEqual(layout.field_line_ids.mapped('field_id.model'), ['res.partner'] * len(layout.field_line_ids))
+
+    def test_layout_loads_form_buttons(self):
+        """"Add Form Buttons" modelin form başlığındaki butonları ekler ve ikinci kez basıldığında yinelemez."""
+        layout = self.env['mcp.card.layout'].create({'model_id': self.env['ir.model']._get_id('ir.cron')})
+        layout.action_load_form_buttons()
+        methods = layout.button_ids.mapped('method')
+        self.assertTrue(methods)
+        self.assertTrue(all(layout.button_ids.mapped('label')))
+        layout.action_load_form_buttons()
+        self.assertEqual(layout.button_ids.mapped('method'), methods)
+
+    def test_button_filter_must_be_valid(self):
+        """Modelde uygulanamayan bir görünme koşulu kaydedilemez."""
+        layout = self._partner_layout()
+        with self.assertRaises(ValidationError):
+            layout.button_ids.domain = "[('no_such_field', '=', 1)]"
+
+    def test_odoo_show_without_records_and_limit(self):
+        """Kayıt yoksa boş liste metni çizilir; limit MAX_SHOWN_RECORDS ile sınırlanır."""
         messages = self._a2ui_messages(
             self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', 0]]}))
         components = {component['id']: component for component in messages[1]['updateComponents']['components']}
         self.assertEqual(components['list']['children'], ['empty'])
+        messages = self._a2ui_messages(
+            self.server._call_tool('odoo_show', {'model': 'ir.model.fields', 'limit': MAX_SHOWN_RECORDS + 20}))
+        self.assertEqual(len(messages[2]['updateDataModel']['value']['records']), MAX_SHOWN_RECORDS)
 
     def test_odoo_action_runs_button_and_refreshes_card(self):
         """odoo_action butonun yöntemini çalıştırır ve yalnızca o kartı, artık geçersiz buton olmadan günceller."""
         partner = self.env['res.partner'].create({'name': 'To Archive'})
-        with self._partner_layout():
-            messages = self._a2ui_messages(self.server._call_tool(
-                'odoo_action', {'model': 'res.partner', 'res_id': partner.id, 'method': 'action_archive'}))
+        self._partner_layout()
+        messages = self._a2ui_messages(self.server._call_tool(
+            'odoo_action', {'model': 'res.partner', 'res_id': partner.id, 'method': 'action_archive'}))
         self.assertFalse(partner.active)
         self.assertEqual([next(iter(set(message) - {'version'})) for message in messages],
                          ['updateComponents', 'updateDataModel'])
         ids = [component['id'] for component in messages[0]['updateComponents']['components']]
         self.assertIn(f'r{partner.id}', ids)
-        self.assertNotIn(f'r{partner.id}_action_archive', ids)
+        self.assertNotIn(f'r{partner.id}_b0', ids)
         self.assertEqual(messages[1]['updateDataModel']['path'], f'/records/r{partner.id}')
 
     def test_odoo_action_rejects_methods_that_are_not_buttons(self):
@@ -277,10 +317,18 @@ class TestMcpTools(TransactionCase):
         self.assertTrue(result['isError'])
         self.assertTrue(partner.exists())
 
+    def test_odoo_action_rejects_buttons_hidden_on_the_record(self):
+        """Düzende tanımlı olsa bile, görünme koşulu kayıt için sağlanmayan bir buton çalıştırılmaz."""
+        partner = self.env['res.partner'].create({'name': 'Already Archived', 'active': False})
+        self._partner_layout()
+        result = self.server._call_tool(
+            'odoo_action', {'model': 'res.partner', 'res_id': partner.id, 'method': 'action_archive'})
+        self.assertTrue(result['isError'])
+
     def test_ui_resource(self):
         """HTML uygulaması kaynak olarak ilan edilir ve MCP Apps MIME türüyle okunur; bilinmeyen adres reddedilir."""
         self.assertEqual([resource['uri'] for resource in self.server._resource_definitions()],
-                         [UI_RESOURCE_URI, UI_TEST_URI])
+                         [UI_RESOURCE_URI])
         content = self.server._read_resource(UI_RESOURCE_URI)['contents'][0]
         self.assertEqual(content['mimeType'], UI_MIME_TYPE)
         self.assertIn('<!doctype html>', content['text'].lower())
@@ -288,19 +336,10 @@ class TestMcpTools(TransactionCase):
         self.assertTrue(UI_RESOURCE_URI.endswith('/records.html'))
         for old_uri in ('ui://bigmcp/a2ui', 'ui://bigmcp/a2ui-19.0.2.0.5', 'ui://bigmcp/19.0.2.0.7/records.html'):
             self.assertEqual(self.server._read_resource(old_uri)['contents'][0]['uri'], old_uri)
-        with self.assertRaises(McpInvalidParams):
-            self.server._read_resource('ui://bigmcp/unknown')
-
-    def test_ui_test_tool(self):
-        """Tanılama aracı küçük test ekranına bağlıdır; ekran kütüphanesiz, kendi başına el sıkışan bir HTML'dir."""
-        tools = {tool['name']: tool for tool in self.server._tool_definitions()}
-        self.assertEqual(tools['ui_test']['_meta']['ui']['resourceUri'], UI_TEST_URI)
-        result = self.server._call_tool('ui_test', {})
-        self.assertFalse(result.get('isError'))
-        self.assertEqual(result['content'][0]['type'], 'text')
-        html = self.server._read_resource(UI_TEST_URI)['contents'][0]['text']
-        self.assertIn('ui/initialize', html)
-        self.assertLess(len(html), 5000)
+        # Kaldırılan tanılama ekranının (ui_test) adresi artık okunamaz.
+        for unknown_uri in ('ui://bigmcp/unknown', 'ui://bigmcp/19.0.2.0.10/test.html'):
+            with self.assertRaises(McpInvalidParams):
+                self.server._read_resource(unknown_uri)
 
 
 @tagged('post_install', '-at_install')
@@ -333,7 +372,7 @@ class TestMcpLegacyEndpoint(HttpCase):
         """El sıkışma kaynak ve arayüz yeteneklerini ilan eder; HTML uygulaması listelenir ve okunur."""
         self.assertEqual(self._rpc('initialize').json()['result']['capabilities'], CAPABILITIES)
         resources = self._rpc('resources/list').json()['result']['resources']
-        self.assertEqual([resource['uri'] for resource in resources], [UI_RESOURCE_URI, UI_TEST_URI])
+        self.assertEqual([resource['uri'] for resource in resources], [UI_RESOURCE_URI])
         content = self._rpc('resources/read', {'uri': UI_RESOURCE_URI}).json()['result']['contents'][0]
         self.assertEqual(content['mimeType'], UI_MIME_TYPE)
         self.assertEqual(self._rpc('resources/read', {'uri': 'ui://nope'}).json()['error']['code'], -32602)
@@ -418,7 +457,7 @@ class TestMcpModernEndpoint(HttpCase):
 
     def test_resources_read_is_cacheable(self):
         """Modern resources/read sonucu HTML'i ve zorunlu önbellek alanlarını (ttlMs, cacheScope) birlikte taşır."""
-        result = self._rpc('resources/read', {'uri': UI_TEST_URI}).json()['result']
+        result = self._rpc('resources/read', {'uri': UI_RESOURCE_URI}).json()['result']
         self.assertEqual(result['contents'][0]['mimeType'], UI_MIME_TYPE)
         self.assertEqual(result['ttlMs'], 10 * 60000)
         self.assertEqual(result['cacheScope'], 'public')

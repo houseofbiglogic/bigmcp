@@ -62,16 +62,9 @@ UI_RESOURCE_PATTERN = re.compile(r"ui://bigmcp/(a2ui[\w.-]*|[\w.]+/records\.html
 UI_MIME_TYPE = "text/html;profile=mcp-app"
 # Uygulamanın derlenmiş hali; kaynağı a2ui_app/ klasöründedir ve "npm run build" ile buraya üretilir.
 UI_RESOURCE_FILE = "bigmcp/static/a2ui/index.html"
-# Tanılama ekranı: hiçbir kütüphane içermeyen çok küçük bir MCP App. ui_test aracı bunu açar; böylece bir
-# istemcide ekran açılmadığında sorunun asıl uygulamada mı yoksa istemci/sunucu hattında mı olduğu ayırt edilir.
-UI_TEST_URI = f"ui://bigmcp/{get_manifest('bigmcp')['version']}/test.html"
-UI_TEST_PATTERN = re.compile(r"ui://bigmcp/(test[\w.-]*|[\w.]+/test\.html)")
-UI_TEST_FILE = "bigmcp/static/a2ui/test.html"
-# Giriş aracının (odoo_show) A2UI mesajlarını content içinde taşıyan gömülü kaynağın MIME türü ve adresi.
-# Claude Desktop, araç sonucunun structuredContent alanını iframe'e iletmiyor (ext-apps issue #696); bu kopya
-# olmadan uygulama boş kalır. Uygulama önce structuredContent alanına, orada yoksa bu bloğa bakar.
-A2UI_MIME_TYPE = "application/a2ui+json"
-A2UI_RESOURCE_URI = "a2ui://main"
+# odoo_show tek çağrıda en fazla bu kadar kayıt gösterir: kart ekranı uzun listeler için değildir ve
+# sonuç boyutu sınırsız büyümemelidir.
+MAX_SHOWN_RECORDS = 50
 
 INSTRUCTIONS = """You are connected to an Odoo ERP through its ORM.
 Workflow: list_models -> describe_model -> (describe_method) -> search_read / call_method.
@@ -193,15 +186,17 @@ TOOLS = [
             "properties": {
                 "model": {"type": "string", "description": "Technical model name, e.g. 'sale.order'."},
                 "domain": DOMAIN_SCHEMA,
-                "limit": {"type": "integer", "default": 10},
+                "limit": {"type": "integer", "default": 10, "maximum": MAX_SHOWN_RECORDS},
                 "order": {"type": "string", "description": "e.g. 'create_date desc'."},
             },
             "required": ["model"],
             "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True},
+        # Uygulama da çağırabilir ("app"): ekran verisini alamayan iframe aracı aynı argümanlarla kendisi yineler.
         # Düz "ui/resourceUri" anahtarı, yalnızca eski biçimi okuyan host'lar için tekrarlanır.
-        "_meta": {"ui": {"resourceUri": UI_RESOURCE_URI, "visibility": ["model"]}, "ui/resourceUri": UI_RESOURCE_URI},
+        "_meta": {"ui": {"resourceUri": UI_RESOURCE_URI, "visibility": ["model", "app"]},
+                  "ui/resourceUri": UI_RESOURCE_URI},
     },
     {
         "name": "odoo_action",
@@ -219,15 +214,6 @@ TOOLS = [
         },
         "annotations": {"readOnlyHint": False},
         "_meta": {"ui": {"visibility": ["app"]}},
-    },
-    {
-        "name": "ui_test",
-        "title": "Test embedded views",
-        "description": "Diagnostic: opens a minimal embedded view to check that this client can display BigMCP's "
-                       "embedded screens. Use it only when the user asks to test the embedded view.",
-        "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False},
-        "annotations": {"readOnlyHint": True},
-        "_meta": {"ui": {"resourceUri": UI_TEST_URI, "visibility": ["model"]}, "ui/resourceUri": UI_TEST_URI},
     },
 ]
 TOOLS_BY_NAME = {tool['name']: tool for tool in TOOLS}
@@ -310,12 +296,6 @@ class McpServer(models.AbstractModel):
             "title": "Odoo records view",
             "description": "Embedded view that renders Odoo records and their action buttons.",
             "mimeType": UI_MIME_TYPE,
-        }, {
-            "uri": UI_TEST_URI,
-            "name": "bigmcp-view-test",
-            "title": "Embedded view test",
-            "description": "Minimal embedded view used by the ui_test diagnostic tool.",
-            "mimeType": UI_MIME_TYPE,
         }]
 
     def _read_resource(self, uri):
@@ -325,13 +305,9 @@ class McpServer(models.AbstractModel):
         uygulamayı döndürür), böylece eski bir araç listesini tutan istemci kırılmaz.
         Bilinmeyen bir adres istenirse McpInvalidParams fırlatır.
         """
-        if UI_TEST_PATTERN.fullmatch(uri):
-            path = UI_TEST_FILE
-        elif UI_RESOURCE_PATTERN.fullmatch(uri):
-            path = UI_RESOURCE_FILE
-        else:
+        if not UI_RESOURCE_PATTERN.fullmatch(uri):
             raise McpInvalidParams(f"Unknown resource: {uri}")
-        with file_open(path) as html_file:
+        with file_open(UI_RESOURCE_FILE) as html_file:
             return {"contents": [{"uri": uri, "mimeType": UI_MIME_TYPE, "text": html_file.read()}]}
 
     def _cache_hints(self):
@@ -437,15 +413,17 @@ class McpServer(models.AbstractModel):
 
         Sonucun iki parçası vardır: modelin (Claude'un) ekranda ne gösterildiğini bilmesi için kısa bir
         JSON özeti (content) ve iframe uygulamasının çizeceği A2UI mesajları (structuredContent).
-        A2UI mesajları ayrıca content içinde gömülü kaynak (A2UI_MIME_TYPE) olarak da gönderilir, çünkü
-        Claude Desktop structuredContent alanını iframe'e iletmez. Bedeli şudur: bu kopya modelin
-        bağlamına da girebilir ve token harcar.
-        Arama, çağıran kullanıcının erişim hakları ve kayıt kurallarıyla yapılır.
+        A2UI mesajları bilerek content içine konmaz: orası modelin bağlamına girer ve token harcar.
+        Bazı host'lar (Claude Desktop) structuredContent alanını iframe'e iletmez; o durumda iframe
+        uygulaması bu aracı aynı argümanlarla kendisi yeniden çağırır ve veriyi o cevaptan alır.
+        Model için düzen yoksa otomatik düzen burada oluşur (mcp.a2ui._layout). 'limit',
+        MAX_SHOWN_RECORDS ile sınırlanır. Arama, çağıran kullanıcının erişim hakları ve kayıt
+        kurallarıyla yapılır.
         """
         self = self._with_user_locale()
         Model = self._model(model)
         domain = domain or []
-        records = Model.search(domain, limit=limit, order=order)
+        records = Model.search(domain, limit=max(1, min(limit, MAX_SHOWN_RECORDS)), order=order)
         total = Model.search_count(domain)
         A2ui = self.env['mcp.a2ui']
         layout = A2ui._layout(model)
@@ -453,37 +431,24 @@ class McpServer(models.AbstractModel):
             'total': total,
             'records': [{'id': record.id, **A2ui._record_values(record, layout)} for record in records],
         }
-        messages = A2ui._list_messages(records, total)
         return {
-            "content": [
-                {"type": "text", "text": _json_dumps(summary)},
-                {"type": "resource", "resource": {
-                    "uri": A2UI_RESOURCE_URI, "mimeType": A2UI_MIME_TYPE, "text": _json_dumps(messages)}},
-            ],
-            "structuredContent": {"a2ui": messages},
+            "content": [{"type": "text", "text": _json_dumps(summary)}],
+            "structuredContent": {"a2ui": A2ui._list_messages(records, total)},
         }
-
-    def _tool_ui_test(self):
-        """Tanılama aracı: yalnızca kısa bir metin döndürür; asıl iş, araca bağlı küçük test ekranının açılmasıdır.
-
-        Test ekranı açılıyorsa istemci ile sunucu arasındaki MCP Apps hattı sağlamdır ve sorun asıl
-        uygulamada ya da onun araç sonucunda aranmalıdır; açılmıyorsa sorun hattın kendisindedir.
-        """
-        return {"content": [
-            {"type": "text", "text": "Embedded view test sent. The view should read 'BigMCP embedded view works'."}]}
 
     def _tool_odoo_action(self, model, res_id, method):
         """Karttaki bir butonu kayıt üzerinde çalıştırır ve kartın güncel halini döndürür.
 
         Yalnızca iframe uygulaması çağırır (visibility: app). Yöntem, modelin kart düzeninde buton
-        olarak tanımlı olmalıdır; çağrı call_method ile aynı yoldan, kullanıcının yetkileriyle yapılır.
+        olarak tanımlı olmalı ve butonun görünme koşulu bu kayıt için sağlanmalıdır (_check_button);
+        çağrı call_method ile aynı yoldan, kullanıcının yetkileriyle yapılır.
         Dönen A2UI mesajları yalnızca ilgili kartı yerinde günceller.
         """
         self = self._with_user_locale()
         A2ui = self.env['mcp.a2ui']
-        A2ui._check_button(model, method)
-        self._tool_call_method(model, method, ids=[res_id])
         record = self._model(model).browse(res_id)
+        A2ui._check_button(record, method)
+        self._tool_call_method(model, method, ids=[res_id])
         return {
             "content": [{"type": "text", "text": f"{method} done on {model} {res_id}."}],
             "structuredContent": {"a2ui": A2ui._record_messages(record)},

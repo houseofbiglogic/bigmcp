@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="mcp_card_layout_view_list" model="ir.ui.view">
+        <field name="name">mcp.card.layout.list</field>
+        <field name="model">mcp.card.layout</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="model_id"/>
+                <field name="model_name"/>
+                <field name="field_line_ids" widget="many2many_tags" readonly="1"/>
+                <field name="button_ids" widget="many2many_tags" readonly="1"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="mcp_card_layout_view_form" model="ir.ui.view">
+        <field name="name">mcp.card.layout.form</field>
+        <field name="model">mcp.card.layout</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_load_form_buttons" type="object" string="Add Form Buttons"
+                            invisible="not id"
+                            help="Adds the buttons of the model's form header that are not on the card yet."/>
+                </header>
+                <sheet>
+                    <group>
+                        <field name="model_id" options="{'no_create': True}" readonly="id"/>
+                        <field name="model_name" invisible="1"/>
+                    </group>
+                    <notebook>
+                        <page name="fields" string="Fields">
+                            <field name="field_line_ids">
+                                <list editable="bottom">
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="field_id" options="{'no_create': True}"
+                                           domain="[('model_id', '=', parent.model_id), ('ttype', 'in', ('char', 'text', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection', 'many2one', 'many2many'))]"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page name="buttons" string="Buttons">
+                            <field name="button_ids">
+                                <list>
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="label"/>
+                                    <field name="method"/>
+                                    <field name="domain"/>
+                                </list>
+                                <form>
+                                    <group>
+                                        <field name="label"/>
+                                        <field name="method"/>
+                                        <field name="model_name" invisible="1"/>
+                                        <field name="domain" widget="domain" options="{'model': 'model_name'}"/>
+                                    </group>
+                                </form>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="mcp_card_layout_view_search" model="ir.ui.view">
+        <field name="name">mcp.card.layout.search</field>
+        <field name="model">mcp.card.layout</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="model_id"/>
+                <field name="model_name"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="mcp_card_layout_action" model="ir.actions.act_window">
+        <field name="name">MCP Card Layouts</field>
+        <field name="res_model">mcp.card.layout</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Choose what record cards show to AI assistant users</p>
+            <p>A layout is created automatically the first time records of a model are shown; pick a model here to prepare one in advance.</p>
+        </field>
+    </record>
+
+    <menuitem id="mcp_card_layout_menu" name="MCP Card Layouts" parent="base.menu_custom"
+              action="bigmcp.mcp_card_layout_action" sequence="91"
+              groups="bigmcp.group_admin"/>
+
+</odoo>

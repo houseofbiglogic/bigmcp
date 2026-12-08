@@ -233,7 +233,8 @@ class McpController(http.Controller):
             return self._json_response(_error(msg_id, exc.code, exc.message, exc.data), status=exc.status)
         except McpInvalidParams as exc:
             return self._json_response(_error(msg_id, -32602, str(exc)))
-        result.update(resultType="complete", _meta={META_SERVER_INFO: SERVER_INFO})
+        # _meta birleştirilir: bir aracın sonucuna koyduğu kendi _meta anahtarları ezilmemelidir.
+        result.update(resultType="complete", _meta={**result.get('_meta', {}), META_SERVER_INFO: SERVER_INFO})
         return self._json_response({"jsonrpc": "2.0", "id": msg_id, "result": result})
 
     def _check_modern_request(self, message):
@@ -290,4 +291,6 @@ class McpController(http.Controller):
         'tools/call': _tools_call,
         'resources/list': _resources_list_modern,
         'resources/read': _resources_read_modern,
+        'resources/templates/list': lambda self, params: {
+            "resourceTemplates": [], **request.env['mcp.server']._cache_hints()},
     }

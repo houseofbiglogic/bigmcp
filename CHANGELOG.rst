@@ -2,6 +2,33 @@
 Changelog
 =========
 
+19.0.2.0.11 (2026-12-08)
+========================
+
+- **Kart düzenleri Odoo'dan yönetilir.** Yeni **Ayarlar > Teknik > MCP Card
+  Layouts** ekranında (MCP Admin) her model için kartta gösterilecek alanlar
+  ve butonlar belirlenir. Düzeni sıfırdan kurmak gerekmez: ``odoo_show`` bir
+  modelde ilk kez çağrıldığında ya da ekranda model seçildiğinde alanlar
+  modelin liste görünümünden otomatik gelir; yönetici yalnızca ekler,
+  çıkarır ve sıralar.
+- Butonlar için formdaki **Add Form Buttons**, modelin form başlığındaki
+  butonları kurulu tüm dillerdeki etiketleriyle ekler; her butona filtre
+  düzenleyicisiyle "hangi kayıtlarda görünsün" koşulu verilebilir. Satış
+  siparişindeki **Confirm** butonu hazır gelir.
+- Kartlarda evet/hayır, ondalıklı sayı ve çoklu ilişki (many2many) alanları
+  da okunaklı biçimde gösterilir.
+- **Kart verisi asistanın bağlamına girmez.** Ekran verisi yeniden yalnızca
+  ``structuredContent`` içinde gönderilir; veriyi alamayan istemcide (Claude
+  Desktop) ekran ``odoo_show`` aracını kendisi yeniden çağırır. Böylece her
+  çağrıda harcanan token azalır.
+- Karttaki bir buton, görünme koşulu o kayıt için sağlanmıyorsa artık
+  çalıştırılamaz. ``odoo_show`` tek çağrıda en fazla 50 kayıt gösterir.
+- Tanılama aracı ``ui_test`` ve test ekranı kaldırıldı.
+- Düzeltmeler: modern protokolde araç sonucunun ``_meta`` alanı ezilmez;
+  kart bileşen kimlikleri çakışmaz; ekrandaki çizim hataları tarayıcı
+  konsoluna yazılır; ``resources/templates/list`` modern protokolde de
+  cevaplanır.
+
 19.0.2.0.10 (2026-12-07)
 ========================
 

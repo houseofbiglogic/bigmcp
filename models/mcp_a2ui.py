@@ -2,9 +2,6 @@
 from odoo import models
 from odoo.exceptions import UserError
 from odoo.tools import format_date, format_datetime, formatLang
-from odoo.tools.translate import LazyTranslate
-
-_lt = LazyTranslate(__name__)
 
 # A2UI protokol sürümü: yayınlanmış @a2ui/lit işleyicisinin (0.17) desteklediği v0.9 mesaj biçimi kullanılır.
 A2UI_VERSION = "v0.9"
@@ -12,25 +9,13 @@ A2UI_VERSION = "v0.9"
 A2UI_CATALOG_ID = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
 # Tek bir ekran (surface) çizilir; kimliği sabittir, çünkü her odoo_show çağrısı kendi iframe'inde açılır.
 SURFACE_ID = "main"
-# Modele özel kart düzenleri: kartta gösterilecek alanlar ve kayıt üzerinde çalıştırılabilecek butonlar.
-# Bir butonun 'domain' değeri, butonun hangi kayıtlarda görüneceğini belirler.
-# Burada düzeni olmayan modeller yalnızca görünen adlarıyla (display_name), butonsuz listelenir.
-CARD_LAYOUTS = {
-    'sale.order': {
-        'fields': ['partner_id', 'date_order', 'amount_total', 'state'],
-        'buttons': [
-            {'method': 'action_confirm', 'label': _lt("Confirm"), 'domain': [('state', 'in', ('draft', 'sent'))]},
-        ],
-    },
-}
-EMPTY_LAYOUT = {'fields': [], 'buttons': []}
 
 
 class McpA2ui(models.AbstractModel):
     """Odoo kayıtlarını A2UI mesajlarına çeviren dönüştürücü.
 
-    Üretim tamamen deterministiktir: mesajlar kayıtların alan değerlerinden ve CARD_LAYOUTS
-    içindeki kart düzeninden şablonla kurulur, herhangi bir dil modeli kullanılmaz.
+    Üretim tamamen deterministiktir: mesajlar kayıtların alan değerlerinden ve modelin kart
+    düzeninden (mcp.card.layout) şablonla kurulur, herhangi bir dil modeli kullanılmaz.
     mcp.server modelindeki odoo_show ve odoo_action araçları tarafından çağrılır; üretilen
     mesajları Claude'un içindeki iframe uygulaması (static/a2ui/index.html) çizer.
     """
@@ -38,18 +23,36 @@ class McpA2ui(models.AbstractModel):
     _description = 'MCP A2UI Builder'
 
     def _layout(self, model):
-        """Modelin kart düzenini döndürür; tanımlı düzen yoksa alansız ve butonsuz boş düzeni verir."""
-        return CARD_LAYOUTS.get(model, EMPTY_LAYOUT)
+        """Modelin kart düzenini {'fields': [alan adları], 'buttons': [{'method', 'label', 'domain'}]} olarak döndürür.
 
-    def _check_button(self, model, method):
-        """Yöntemin, modelin kart düzeninde buton olarak tanımlı olduğunu doğrular.
-
-        odoo_action aracı yalnızca ekranda gerçekten sunulan butonları çalıştırabilsin diye vardır;
-        tanımlı olmayan bir yöntem istenirse UserError fırlatır.
+        Düzen mcp.card.layout kaydından okunur; model için kayıt yoksa otomatik düzen o anda oluşturulur.
+        Kayıt sudo ile okunur ve oluşturulur, çünkü düzen bir yapılandırmadır ve bağlanan kullanıcının
+        ona erişim hakkı olması beklenmez. Kullanıcının okuyamadığı alanlar (alan grupları) ve modelde
+        artık bulunmayan alanlar düzenden düşülür; böylece kart çizilirken erişim hatası oluşmaz.
+        Etiketler, self'in bağlamındaki dilde okunur.
         """
-        if method not in [button['method'] for button in self._layout(model)['buttons']]:
-            raise UserError(self.env._("Method %(method)s is not an available action for model %(model)s.",
-                                       method=method, model=model))
+        layout = self.env['mcp.card.layout'].sudo()._get_or_create(model)
+        Model = self.env[model]
+        names = [name for name in layout.field_line_ids.mapped('field_id.name')
+                 if name in Model._fields and Model._has_field_access(Model._fields[name], 'read')]
+        return {
+            # dict.fromkeys: aynı alan iki satırda seçilmişse kartta bir kez gösterilir.
+            'fields': list(dict.fromkeys(names)),
+            'buttons': [{'method': button.method, 'label': button.label, 'domain': button._domain()}
+                        for button in layout.button_ids],
+        }
+
+    def _check_button(self, record, method):
+        """Yöntemin, kaydın kartında o anda gerçekten sunulan bir buton olduğunu doğrular.
+
+        odoo_action aracı yalnızca ekranda görünen butonları çalıştırabilsin diye vardır: yöntem modelin
+        kart düzeninde tanımlı olmalı ve butonun görünme koşulu bu kayıt için sağlanmalıdır.
+        Aksi halde UserError fırlatır.
+        """
+        buttons = [button for button in self._layout(record._name)['buttons'] if button['method'] == method]
+        if not any(record.filtered_domain(button['domain']) for button in buttons):
+            raise UserError(self.env._("Method %(method)s is not an available action for this record of model %(model)s.",
+                                       method=method, model=record._name))
 
     # ------------------------------------------------------------------
     # Mesaj üretimi
@@ -116,32 +119,38 @@ class McpA2ui(models.AbstractModel):
         böylece değerler bileşenler yeniden gönderilmeden de güncellenebilir.
         Butonun olayı (event) odoo_action aracının adını ve argümanlarını taşır; iframe uygulaması
         tıklamada bu aracı aynen çağırır.
+        Bileşen kimlikleri alan ve yöntem adlarından değil, düzendeki sıra numaralarından kurulur
+        (f0, f1… ve b0, b1…): adlardan kurulan kimlikler çakışabilir (örneğin "x" alanının etiketi ile
+        "x_label" alanı). Buton numarası düzendeki sıradır, o kayıtta görünenlerin sırası değil; böylece
+        bir buton kaybolduğunda diğerlerinin kimliği değişmez.
         """
         card = self._card_id(record)
         path = f"/records/{card}"
         components = [{"id": f"{card}_title", "component": "Text", "text": {"path": f"{path}/display_name"}, "variant": "h4"}]
         children = [f"{card}_title"]
-        for name in layout['fields']:
+        for index, name in enumerate(layout['fields']):
+            row = f"{card}_f{index}"
             components += [
-                {"id": f"{card}_{name}", "component": "Row", "children": [f"{card}_{name}_label", f"{card}_{name}_value"]},
-                {"id": f"{card}_{name}_label", "component": "Text",
+                {"id": row, "component": "Row", "children": [f"{row}_label", f"{row}_value"]},
+                {"id": f"{row}_label", "component": "Text",
                  "text": record._fields[name]._description_string(self.env), "variant": "caption"},
-                {"id": f"{card}_{name}_value", "component": "Text", "text": {"path": f"{path}/{name}"}},
+                {"id": f"{row}_value", "component": "Text", "text": {"path": f"{path}/{name}"}},
             ]
-            children.append(f"{card}_{name}")
-        buttons = [button for button in layout['buttons'] if record.filtered_domain(button['domain'])]
-        for button in buttons:
-            button_id = f"{card}_{button['method']}"
+            children.append(row)
+        button_ids = []
+        for index, button in enumerate(layout['buttons']):
+            if not record.filtered_domain(button['domain']):
+                continue
+            button_id = f"{card}_b{index}"
             components += [
                 {"id": button_id, "component": "Button", "child": f"{button_id}_label", "variant": "primary",
                  "action": {"event": {"name": "odoo_action", "context": {
                      "model": record._name, "res_id": record.id, "method": button['method']}}}},
-                # str(): LazyTranslate etiketi, kullanıcının dilindeki düz metne burada çevrilir.
-                {"id": f"{button_id}_label", "component": "Text", "text": str(button['label'])},
+                {"id": f"{button_id}_label", "component": "Text", "text": button['label']},
             ]
-        if buttons:
-            components.append({"id": f"{card}_buttons", "component": "Row",
-                               "children": [f"{card}_{button['method']}" for button in buttons]})
+            button_ids.append(button_id)
+        if button_ids:
+            components.append({"id": f"{card}_buttons", "component": "Row", "children": button_ids})
             children.append(f"{card}_buttons")
         return components + [
             {"id": card, "component": "Card", "child": f"{card}_column"},
@@ -157,13 +166,22 @@ class McpA2ui(models.AbstractModel):
     def _display_value(self, record, name):
         """Bir alan değerini Odoo arayüzünde göründüğü gibi metne çevirir.
 
-        Many2one görünen adıyla, selection etiketiyle, monetary para birimiyle, tarih ve tarih-saat
-        alanları kullanıcının dil ve saat dilimi ayarlarıyla biçimlenir; boş değerler boş metin olur.
+        Many2one görünen adıyla, many2many görünen adların virgüllü listesiyle, selection etiketiyle,
+        monetary para birimiyle, ondalıklı sayılar alanın basamak sayısıyla, evet/hayır alanları
+        "Yes"/"No" ile, tarih ve tarih-saat alanları kullanıcının dil ve saat dilimi ayarlarıyla
+        biçimlenir; boş değerler boş metin olur.
         """
         field = record._fields[name]
         value = record[name]
         if field.type == 'many2one':
             return value.display_name or ''
+        if field.type == 'many2many':
+            return ", ".join(value.mapped('display_name'))
+        if field.type == 'boolean':
+            return self.env._("Yes") if value else self.env._("No")
+        if field.type == 'float':
+            digits = field.get_digits(self.env)
+            return formatLang(self.env, value, digits=digits[1] if digits else 2)
         if field.type == 'selection':
             return dict(field._description_selection(self.env)).get(value, '')
         if field.type == 'monetary':
