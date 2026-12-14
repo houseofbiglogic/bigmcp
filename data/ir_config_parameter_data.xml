@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Starting list of the models closed to MCP clients; Settings > BigMCP > Blocked Models edits it.
+     noupdate: an upgrade never brings back a model the administrator has removed from the list. -->
+<odoo noupdate="1">
+
+    <record id="param_blocked_models" model="ir.config_parameter">
+        <field name="key">bigmcp.blocked_models</field>
+        <field name="value">ir.config_parameter,res.users.apikeys,ir.cron,ir.rule,ir.model.access,ir.actions.server,ir.module.module,ir.mail_server</field>
+    </record>
+
+</odoo>

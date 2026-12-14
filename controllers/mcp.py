@@ -86,9 +86,9 @@ class McpController(http.Controller):
     @http.route('/mcp', type='http', auth='bearer', methods=['POST'], csrf=False)
     def mcp(self, **kwargs):
         """Check group and Origin, parse the body and dispatch it to the era it belongs to."""
-        if not request.env.user.has_group('bigmcp.group_user'):
+        if not request.env.user.has_group('bigmcp.group_readonly'):
             return self._json_response(
-                _error(None, -32000, "User is not a member of the MCP User group."), status=403)
+                _error(None, -32000, "User has no MCP role (MCP Read-only, MCP User or MCP Admin)."), status=403)
         origin = request.httprequest.headers.get('Origin')
         if origin and not request.env['mcp.server']._origin_allowed(origin, request.httprequest.host_url):
             _logger.warning("MCP request rejected: origin %s is not allowed", origin)

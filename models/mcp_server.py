@@ -5,7 +5,7 @@ import logging
 import re
 
 from odoo import models
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.modules.module import get_manifest
 from odoo.service.model import call_kw, get_public_method
 from odoo.tools import file_open, json_default
@@ -69,6 +69,9 @@ UI_RESOURCE_FILE = "bigmcp/static/a2ui/index.html"
 # odoo_show tek çağrıda en fazla bu kadar kayıt gösterir: kart ekranı uzun listeler için değildir ve
 # sonuç boyutu sınırsız büyümemelidir.
 MAX_SHOWN_RECORDS = 50
+# MCP istemcilerine kapatılan modellerin teknik adlarını virgülle ayrılmış olarak tutan sistem parametresi. Ayarlar
+# ekranındaki "MCP Blocked Models" alanı buraya yazar; başlangıç listesi data/ir_config_parameter_data.xml'dedir.
+BLOCKED_MODELS_PARAM = "bigmcp.blocked_models"
 
 INSTRUCTIONS = """You are connected to an Odoo ERP through its ORM.
 Workflow: list_models -> describe_model -> (describe_method) -> search_read / call_method.
@@ -282,6 +285,7 @@ class McpServer(models.AbstractModel):
         _logger.info("MCP tool %s by uid %s: %s", name, self.env.uid, arguments)
         try:
             with self.env.cr.savepoint():
+                self._check_write_allowed(name, arguments)
                 result = getattr(self, f"_tool_{name}")(**arguments)
         except Exception as exc:  # noqa: BLE001 - the assistant must see the error text
             _logger.info("MCP tool %s failed: %s", name, exc)
@@ -291,6 +295,45 @@ class McpServer(models.AbstractModel):
             # iframe uygulaması için A2UI mesajları (_meta içinde, A2UI_META_KEY anahtarıyla).
             return result
         return {"content": [{"type": "text", "text": _json_dumps(result)}]}
+
+    def _is_readonly_user(self):
+        """Bağlanan kullanıcının MCP erişiminin salt okunur olup olmadığını döndürür.
+
+        Salt okunur kullanıcı, MCP Read-only grubunda olup MCP User grubunda olmayandır (MCP User ve MCP Admin
+        bu grubu kapsar). Hiçbir MCP grubunda olmayan kullanıcı salt okunur sayılmaz: bigai gibi araçları
+        doğrudan çağıran modüllerin kullanıcıları bigmcp grubunda olmak zorunda değildir ve onların
+        davranışı değişmemelidir. /mcp uç noktasına ise grubu olmayan kullanıcı zaten giremez.
+        """
+        user = self.env.user
+        return user.has_group('bigmcp.group_readonly') and not user.has_group('bigmcp.group_user')
+
+    def _check_write_allowed(self, name, arguments):
+        """Salt okunur kullanıcının veri değiştirebilecek bir araç çağrısını reddeder (_call_tool çağırır).
+
+        Okuma araçları (annotations.readOnlyHint) her zaman geçer. call_method yalnızca okuma yöntemlerinde
+        (genel ORM okumaları ve @api.readonly yöntemleri, bkz. _is_readonly_call) geçer; kart butonlarını
+        çalıştıran odoo_action hiç geçmez. Kural Odoo erişim haklarının üstüne eklenir: kullanıcının Odoo'da
+        yazma hakkı olsa bile MCP üzerinden yazamaz. Aynı API anahtarıyla XML-RPC'den yapılan çağrıları
+        kapsamaz; yalnızca MCP araçlarını sınırlar.
+        """
+        if not self._is_readonly_user() or TOOLS_BY_NAME[name]['annotations'].get('readOnlyHint'):
+            return
+        if name == 'call_method' and self._is_readonly_call(arguments['model'], arguments['method']):
+            return
+        raise AccessError(self.env._(
+            "Your MCP access is read-only, so %(tool)s was not run: it may change data. "
+            "Use reading tools and methods only, or ask an administrator for the MCP User role.",
+            tool=name))
+
+    def _blocked_models(self):
+        """Yöneticinin MCP istemcilerine kapattığı modellerin teknik adlarını küme olarak döndürür.
+
+        Liste BLOCKED_MODELS_PARAM sistem parametresinden okunur; boş ya da hiç olmayan parametre boş küme
+        demektir. Parametre sudo ile okunur, çünkü salt okunur ya da yönetici olmayan kullanıcılar da bu
+        kısıtlamaya tabidir.
+        """
+        value = self.env['ir.config_parameter'].sudo().get_param(BLOCKED_MODELS_PARAM) or ''
+        return {name.strip() for name in value.split(',') if name.strip()}
 
     def _resource_definitions(self):
         """resources/list ile ilan edilen kaynaklar: yalnızca A2UI ekranlarını çizen MCP Apps HTML uygulaması."""
@@ -341,8 +384,9 @@ class McpServer(models.AbstractModel):
         """
         domain = ['|', ('model', 'ilike', query), ('name', 'ilike', query)] if query else []
         result = {}
+        blocked = self._blocked_models()
         for ir_model in self.env['ir.model'].sudo().search(domain, order='model'):
-            if ir_model.model not in self.env:
+            if ir_model.model not in self.env or ir_model.model in blocked:
                 continue
             Model = self.env[ir_model.model]
             defining_module = Model._original_module or 'custom'
@@ -473,9 +517,16 @@ class McpServer(models.AbstractModel):
     # Reflection helpers
     # ------------------------------------------------------------------
     def _model(self, model):
-        """Return the model recordset or raise a readable error for the assistant."""
+        """Return the model recordset or raise a readable error for the assistant.
+
+        Yöneticinin kapattığı modeller (_blocked_models) burada reddedilir. Model adı alan bütün araçlar
+        modele bu yöntemden ulaştığı için kısıtlama hepsinde birden geçerli olur.
+        """
         if model not in self.env:
             raise UserError(self.env._("Unknown model %s. Use list_models to find the technical name.", model))
+        if model in self._blocked_models():
+            raise AccessError(self.env._(
+                "Model %s is closed to MCP clients by the administrator (Settings > BigMCP > Blocked Models).", model))
         return self.env[model]
 
     def _describe_fields(self, Model, names):

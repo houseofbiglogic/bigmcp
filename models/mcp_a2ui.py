@@ -126,7 +126,8 @@ class McpA2ui(models.AbstractModel):
         bileşen hiç eklenmez (boş adresli bir resim kırık görsel olarak görünürdü). Metinler veri modelindeki /records/<kart kimliği>/<alan> yoluna bağlanır;
         böylece değerler bileşenler yeniden gönderilmeden de güncellenebilir.
         Butonun olayı (event) odoo_action aracının adını ve argümanlarını taşır; iframe uygulaması
-        tıklamada bu aracı aynen çağırır.
+        tıklamada bu aracı aynen çağırır. Salt okunur MCP kullanıcısına buton gösterilmez, çünkü
+        odoo_action onun için her zaman reddedilir (mcp.server._check_write_allowed).
         Bileşen kimlikleri alan ve yöntem adlarından değil, düzendeki sıra numaralarından kurulur
         (f0, f1… ve b0, b1…): adlardan kurulan kimlikler çakışabilir (örneğin "x" alanının etiketi ile
         "x_label" alanı). Buton numarası düzendeki sıradır, o kayıtta görünenlerin sırası değil; böylece
@@ -152,7 +153,8 @@ class McpA2ui(models.AbstractModel):
             ]
             children.append(row)
         button_ids = []
-        for index, button in enumerate(layout['buttons']):
+        buttons = [] if self.env['mcp.server']._is_readonly_user() else layout['buttons']
+        for index, button in enumerate(buttons):
             if not record.filtered_domain(button['domain']):
                 continue
             button_id = f"{card}_b{index}"

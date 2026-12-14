@@ -18,6 +18,9 @@
                         <setting id="bigmcp_allowed_origins" help="Browser origins allowed to call /mcp: '*' allows any, otherwise a comma separated list. Odoo's own address is always allowed.">
                             <field name="bigmcp_allowed_origins" placeholder="*"/>
                         </setting>
+                        <setting id="bigmcp_blocked_models" help="Models MCP clients cannot reach at all, whatever the user's access rights.">
+                            <field name="bigmcp_blocked_model_ids" widget="many2many_tags" options="{'no_create': True}"/>
+                        </setting>
                     </block>
                 </app>
             </xpath>

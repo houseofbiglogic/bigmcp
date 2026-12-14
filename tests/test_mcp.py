@@ -289,6 +289,60 @@ class TestMcpTools(TransactionCase):
         with self.assertRaises(ValidationError):
             layout.field_line_ids = [Command.create({'field_id': datas.id})]
 
+    def _readonly_user(self):
+        """Yalnızca MCP Read-only rolüne sahip bir iç kullanıcı oluşturur."""
+        return self.env['res.users'].create({
+            'name': 'MCP Reader', 'login': 'mcp_reader',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id, self.env.ref('bigmcp.group_readonly').id])],
+        })
+
+    def test_readonly_user_can_only_read(self):
+        """Salt okunur kullanıcı okuma yöntemlerini çağırır; veri değiştirebilecek çağrılar ve kart butonları reddedilir."""
+        partner = self.env['res.partner'].create({'name': 'Read Me'})
+        self._partner_layout()
+        server = self.server.with_user(self._readonly_user())
+        self.assertTrue(server._is_readonly_user())
+        write = server._call_tool('call_method', {
+            'model': 'res.partner', 'method': 'write', 'ids': [partner.id], 'args': [{'name': 'Changed'}]})
+        self.assertTrue(write['isError'])
+        self.assertIn('read-only', write['content'][0]['text'])
+        self.assertEqual(partner.name, 'Read Me')
+        read = server._call_tool('call_method', {
+            'model': 'res.partner', 'method': 'read', 'ids': [partner.id], 'args': [['name']]})
+        self.assertFalse(read.get('isError'), read['content'][0]['text'])
+        action = server._call_tool('odoo_action', {'model': 'res.partner', 'res_id': partner.id, 'method': 'action_archive'})
+        self.assertTrue(action['isError'])
+        self.assertTrue(partner.active)
+        # Kartta, çalıştırılamayacak buton gösterilmez.
+        messages = self._a2ui_messages(server._call_tool(
+            'odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]}))
+        self.assertNotIn('Button', [c['component'] for c in messages[1]['updateComponents']['components']])
+
+    def test_user_without_mcp_role_is_not_readonly(self):
+        """Hiçbir MCP rolü olmayan kullanıcı (ör. araçları doğrudan çağıran bigai kullanıcısı) salt okunur sayılmaz."""
+        user = self.env['res.users'].create({
+            'name': 'No MCP', 'login': 'no_mcp', 'group_ids': [Command.set([self.env.ref('base.group_user').id])]})
+        self.assertFalse(self.server.with_user(user)._is_readonly_user())
+
+    def test_blocked_models_are_refused(self):
+        """Başlangıç listesindeki bir model model listesinde görünmez ve araçlar onu reddeder."""
+        self.assertIn('ir.config_parameter', self.server._blocked_models())
+        result = self.server._call_tool('search_read', {'model': 'ir.config_parameter'})
+        self.assertTrue(result['isError'])
+        self.assertIn('closed to MCP clients', result['content'][0]['text'])
+        models = self._call('list_models', query='ir.config_parameter')
+        self.assertNotIn('ir.config_parameter', [name for group in models.values() for name in group])
+
+    def test_blocked_models_setting(self):
+        """Ayarlar ekranı kapalı modelleri parametreden okur ve teknik adlarıyla geri yazar; boş liste boş kalır."""
+        settings = self.env['res.config.settings'].create({})
+        self.assertIn('ir.cron', settings.bigmcp_blocked_model_ids.mapped('model'))
+        settings.bigmcp_blocked_model_ids = self.env['ir.model']._get('res.partner')
+        settings.execute()
+        self.assertEqual(self.server._blocked_models(), {'res.partner'})
+        self.env['res.config.settings'].create({'bigmcp_blocked_model_ids': [Command.clear()]}).execute()
+        self.assertEqual(self.env['ir.config_parameter'].sudo().get_param('bigmcp.blocked_models'), '')
+
     def test_layout_form_prefills_fields(self):
         """Yönetici formda modeli seçtiğinde alan satırları otomatik düzenle dolar."""
         form = Form(self.env['mcp.card.layout'])
@@ -454,6 +508,16 @@ class TestMcpLegacyEndpoint(HttpCase):
     def test_unknown_method(self):
         """Unknown JSON-RPC methods return -32601."""
         self.assertEqual(self._rpc('nope').json()['error']['code'], -32601)
+
+    def test_readonly_role_can_connect(self):
+        """MCP Read-only rolü uç noktaya bağlanmaya yeter."""
+        user = self.env['res.users'].create({
+            'name': 'MCP Reader', 'login': 'mcp_reader',
+            'group_ids': [Command.set([self.env.ref('base.group_user').id, self.env.ref('bigmcp.group_readonly').id])],
+        })
+        key = self.env['res.users.apikeys'].with_user(user)._generate(None, 'mcp reader', False)
+        response = self._rpc('tools/list', headers={'Authorization': f'Bearer {key}'})
+        self.assertEqual(response.status_code, 200)
 
     def test_without_key_is_unauthorized(self):
         """No bearer header and no session means 401."""

@@ -2,6 +2,24 @@
 Changelog
 =========
 
+19.0.2.0.13 (2026-12-14)
+========================
+
+- **Salt okunur MCP rolü.** Kullanıcı formundaki MCP rolüne **MCP
+  Read-only** kademesi eklendi (Read-only < User < Admin). Bu roldeki
+  kullanıcı asistanla Odoo'daki verileri okuyabilir ama Odoo'da yazma hakkı
+  olsa bile MCP üzerinden hiçbir şeyi değiştiremez: ``call_method`` yalnızca
+  okuma yöntemlerinde çalışır, kartlarda buton gösterilmez. Mevcut MCP User
+  kullanıcılarının yetkisi değişmez.
+- **Kapalı modeller.** **Ayarlar > BigMCP > Security** altındaki yeni **MCP
+  Blocked Models** alanında seçilen modeller asistanın model listesinde
+  görünmez ve hiçbir araçla okunamaz ya da değiştirilemez; kural MCP Admin
+  ve Odoo içindeki yapay zekâ asistanı için de geçerlidir. Güvenli bir
+  başlangıç listesiyle gelir: sistem parametreleri, API anahtarları,
+  zamanlanmış işler, kayıt kuralları, erişim hakları, sunucu eylemleri,
+  modüller ve giden posta sunucuları. Listeden çıkarılan model sonraki
+  güncellemelerde geri gelmez.
+
 19.0.2.0.12 (2026-12-14)
 ========================
 
