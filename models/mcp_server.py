@@ -60,6 +60,10 @@ DOMAIN_SCHEMA = {
 UI_RESOURCE_URI = f"ui://bigmcp/{get_manifest('bigmcp')['version']}/records.html"
 UI_RESOURCE_PATTERN = re.compile(r"ui://bigmcp/(a2ui[\w.-]*|[\w.]+/records\.html)")
 UI_MIME_TYPE = "text/html;profile=mcp-app"
+# Arayüz araçlarının sonucunda A2UI mesajlarını taşıyan _meta anahtarı. Mesajlar structuredContent'e konmaz:
+# MCP'ye göre structuredContent modele yönelik bir veridir ve bazı host'lar (MCPJam) onu, base64 resimler dahil,
+# modelin bağlamına koyar. _meta ise protokolün yan bilgi alanıdır; host'lar onu modele vermez.
+A2UI_META_KEY = "bigmcp/a2ui"
 # Uygulamanın derlenmiş hali; kaynağı a2ui_app/ klasöründedir ve "npm run build" ile buraya üretilir.
 UI_RESOURCE_FILE = "bigmcp/static/a2ui/index.html"
 # odoo_show tek çağrıda en fazla bu kadar kayıt gösterir: kart ekranı uzun listeler için değildir ve
@@ -284,7 +288,7 @@ class McpServer(models.AbstractModel):
             return {"content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True}
         if 'ui' in tool.get('_meta', {}):
             # Arayüz araçları sonucun tamamını kendileri kurar: model için metin (content) ve
-            # iframe uygulaması için A2UI mesajları (structuredContent).
+            # iframe uygulaması için A2UI mesajları (_meta içinde, A2UI_META_KEY anahtarıyla).
             return result
         return {"content": [{"type": "text", "text": _json_dumps(result)}]}
 
@@ -412,10 +416,11 @@ class McpServer(models.AbstractModel):
         """Kayıtları Claude'un içindeki iframe'de etkileşimli kartlar olarak gösterir (MCP Apps giriş aracı).
 
         Sonucun iki parçası vardır: modelin (Claude'un) ekranda ne gösterildiğini bilmesi için kısa bir
-        JSON özeti (content) ve iframe uygulamasının çizeceği A2UI mesajları (structuredContent).
-        A2UI mesajları bilerek content içine konmaz: orası modelin bağlamına girer ve token harcar.
-        Bazı host'lar (Claude Desktop) structuredContent alanını iframe'e iletmez; o durumda iframe
-        uygulaması bu aracı aynı argümanlarla kendisi yeniden çağırır ve veriyi o cevaptan alır.
+        JSON özeti (content) ve iframe uygulamasının çizeceği A2UI mesajları (_meta[A2UI_META_KEY]).
+        A2UI mesajları bilerek content ya da structuredContent içine konmaz: ikisi de modelin bağlamına
+        girebilir ve token harcar. Bazı host'lar (Claude Desktop, MCPJam) araç sonucunu iframe'e eksik
+        iletir; o durumda iframe uygulaması bu aracı aynı argümanlarla kendisi yeniden çağırır ve veriyi
+        o cevaptan alır.
         Model için düzen yoksa otomatik düzen burada oluşur (mcp.a2ui._layout). 'limit',
         MAX_SHOWN_RECORDS ile sınırlanır. Arama, çağıran kullanıcının erişim hakları ve kayıt
         kurallarıyla yapılır.
@@ -429,11 +434,11 @@ class McpServer(models.AbstractModel):
         layout = A2ui._layout(model)
         summary = {
             'total': total,
-            'records': [{'id': record.id, **A2ui._record_values(record, layout)} for record in records],
+            'records': [{'id': record.id, **A2ui._summary_values(record, layout)} for record in records],
         }
         return {
             "content": [{"type": "text", "text": _json_dumps(summary)}],
-            "structuredContent": {"a2ui": A2ui._list_messages(records, total)},
+            "_meta": {A2UI_META_KEY: A2ui._list_messages(records, total)},
         }
 
     def _tool_odoo_action(self, model, res_id, method):
@@ -451,7 +456,7 @@ class McpServer(models.AbstractModel):
         self._tool_call_method(model, method, ids=[res_id])
         return {
             "content": [{"type": "text", "text": f"{method} done on {model} {res_id}."}],
-            "structuredContent": {"a2ui": A2ui._record_messages(record)},
+            "_meta": {A2UI_META_KEY: A2ui._record_messages(record)},
         }
 
     def _with_user_locale(self):

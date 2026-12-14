@@ -6,10 +6,13 @@ from odoo.exceptions import ValidationError
 from odoo.fields import Command
 from odoo.tests import Form, HttpCase, TransactionCase, tagged
 
-from odoo.addons.bigmcp.controllers.mcp import CAPABILITIES, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO
+from odoo.addons.bigmcp.controllers.mcp import (
+    CAPABILITIES, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, META_SERVER_INFO, UI_EXTENSION,
+)
 from odoo.addons.bigmcp.models.mcp_card_layout import MAX_DEFAULT_FIELDS
 from odoo.addons.bigmcp.models.mcp_server import (
-    INSTRUCTIONS, MAX_SHOWN_RECORDS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_URI, McpInvalidParams,
+    A2UI_META_KEY, INSTRUCTIONS, MAX_SHOWN_RECORDS, STRICT_TOOLS, UI_MIME_TYPE, UI_RESOURCE_URI,
+    McpInvalidParams,
 )
 
 
@@ -187,13 +190,15 @@ class TestMcpTools(TransactionCase):
     # MCP Apps / A2UI
     # ------------------------------------------------------------------
     def _a2ui_messages(self, result):
-        """Araç sonucunun structuredContent alanındaki A2UI mesaj listesini döndürür.
+        """Araç sonucunun _meta alanındaki A2UI mesaj listesini döndürür.
 
-        Mesajlar modelin bağlamına giren content içinde yer almamalıdır; orada yalnızca metin özeti bulunur.
+        Mesajlar modelin bağlamına girebilen content ve structuredContent içinde yer almamalıdır; content'te
+        yalnızca metin özeti bulunur.
         """
         self.assertFalse(result.get('isError'), result['content'][0]['text'])
         self.assertEqual([item['type'] for item in result['content']], ['text'])
-        return result['structuredContent']['a2ui']
+        self.assertNotIn('structuredContent', result)
+        return result['_meta'][A2UI_META_KEY]
 
     def _partner_layout(self):
         """Testler için res.partner modeline bir kart düzeni kaydeder: iki alan ve arşivleme butonu."""
@@ -257,9 +262,32 @@ class TestMcpTools(TransactionCase):
         self.assertFalse(layout.button_ids)
         values = messages[2]['updateDataModel']['value']['records'][f'r{partner.id}']
         self.assertEqual(set(values), {'display_name', *names})
+        self.assertEqual(names[0], 'image_128')
         # İkinci çağrı aynı düzeni kullanır, yenisini oluşturmaz.
         self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]})
         self.assertEqual(Layout.search_count([('model_name', '=', 'res.partner')]), 1)
+
+    def test_image_field_is_drawn_but_kept_out_of_the_summary(self):
+        """Resim alanı kartta Image bileşeniyle ve gömülü veriyle çizilir; asistana giden özete girmez."""
+        partner = self.env['res.partner'].create({
+            'name': 'With Picture',
+            'image_1920': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        })
+        result = self.server._call_tool('odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]})
+        messages = self._a2ui_messages(result)
+        card = f'r{partner.id}'
+        self.assertTrue(messages[2]['updateDataModel']['value']['records'][card]['image_128'].startswith('data:image/'))
+        images = [component for component in messages[1]['updateComponents']['components']
+                  if component['component'] == 'Image']
+        self.assertEqual([image['url'] for image in images], [{'path': f'/records/{card}/image_128'}])
+        self.assertNotIn('image_128', json.loads(result['content'][0]['text'])['records'][0])
+
+    def test_file_field_is_rejected(self):
+        """Resim olmayan bir dosya alanı kart düzenine eklenemez."""
+        layout = self.env['mcp.card.layout'].create({'model_id': self.env['ir.model']._get_id('ir.attachment')})
+        datas = self.env['ir.model.fields']._get('ir.attachment', 'datas')
+        with self.assertRaises(ValidationError):
+            layout.field_line_ids = [Command.create({'field_id': datas.id})]
 
     def test_layout_form_prefills_fields(self):
         """Yönetici formda modeli seçtiğinde alan satırları otomatik düzenle dolar."""
@@ -399,6 +427,25 @@ class TestMcpLegacyEndpoint(HttpCase):
         result = self._rpc('tools/call', {'name': 'list_models', 'arguments': {'query': 'res.users'}}).json()['result']
         self.assertIn('res.users', result['content'][0]['text'])
 
+    def test_odoo_show_screen_data_only_for_ui_sessions(self):
+        """Ekran verisi yalnızca initialize'da ekran uzantısını bildiren istemcinin oturumuna gider.
+
+        Oturum kimliği ekran desteğini taşır; uzantıyı bildirmeyen istemci ve kimlik göndermeyen istek
+        yalnızca content özetini alır.
+        """
+        ui_caps = {'capabilities': {'extensions': {UI_EXTENSION: {'mimeTypes': [UI_MIME_TYPE]}}}}
+        ui_session = self._rpc('initialize', ui_caps).headers['Mcp-Session-Id']
+        plain_session = self._rpc('initialize', {'capabilities': {}}).headers['Mcp-Session-Id']
+        self.assertTrue(ui_session.startswith('ui-'))
+        self.assertTrue(plain_session.startswith('plain-'))
+        params = {'name': 'odoo_show', 'arguments': {'model': 'res.users', 'limit': 1}}
+        with_ui = self._rpc('tools/call', params, headers={'Mcp-Session-Id': ui_session}).json()['result']
+        self.assertIn(A2UI_META_KEY, with_ui['_meta'])
+        for headers in ({'Mcp-Session-Id': plain_session}, None):
+            result = self._rpc('tools/call', params, headers=headers).json()['result']
+            self.assertNotIn(A2UI_META_KEY, result.get('_meta', {}))
+            self.assertIn('"total"', result['content'][0]['text'])
+
     def test_notification_returns_202(self):
         """Notifications get 202 Accepted and no body."""
         response = self._rpc('notifications/initialized', msg_id=None)
@@ -510,6 +557,17 @@ class TestMcpModernEndpoint(HttpCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()['error']['code'], -32601)
 
+    def test_odoo_show_screen_data_only_for_ui_clients(self):
+        """Ekran uzantısını bildiren istemci A2UI verisini alır; bildirmeyen yalnızca content özetini alır."""
+        params = {'name': 'odoo_show', 'arguments': {'model': 'res.users', 'limit': 1}}
+        ui_meta = {META_PROTOCOL_VERSION: '2026-07-28',
+                   META_CLIENT_CAPABILITIES: {'extensions': {UI_EXTENSION: {'mimeTypes': ['text/html;profile=mcp-app']}}}}
+        with_ui = self._rpc('tools/call', params, meta=ui_meta).json()['result']
+        self.assertIn(A2UI_META_KEY, with_ui['_meta'])
+        without_ui = self._rpc('tools/call', params).json()['result']
+        self.assertNotIn(A2UI_META_KEY, without_ui['_meta'])
+        self.assertIn('"total"', without_ui['content'][0]['text'])
+
     def test_batch_is_rejected(self):
         """Batches are refused as soon as one message is modern."""
         meta = {META_PROTOCOL_VERSION: '2026-07-28', META_CLIENT_CAPABILITIES: {}}
@@ -517,3 +575,18 @@ class TestMcpModernEndpoint(HttpCase):
         response = self.url_open('/mcp', json=payload, headers=self.auth)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()['error']['code'], -32600)
+
+
+@tagged('post_install', '-at_install')
+class TestMcpCardPreview(HttpCase):
+    """Kart düzeninin Odoo içindeki önizleme sayfası."""
+
+    def test_preview_page(self):
+        """Önizleme sayfası yöneticiye düzenin A2UI mesajlarını ve kart ekranını verir; olmayan düzen 404 döner."""
+        layout = self.env['mcp.card.layout'].create({'model_id': self.env['ir.model']._get_id('res.partner')})
+        self.authenticate('admin', 'admin')
+        response = self.url_open(f'/bigmcp/card_preview/{layout.id}')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('createSurface', response.text)
+        self.assertIn('/bigmcp/static/a2ui/index.html', response.text)
+        self.assertEqual(self.url_open('/bigmcp/card_preview/0').status_code, 404)

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <!-- Standalone page: it plays the MCP Apps host for the embedded card view, like Claude does. -->
+    <template id="card_preview" name="MCP Card Preview">&lt;!DOCTYPE html&gt;
+        <html>
+            <head>
+                <meta charset="utf-8"/>
+                <meta name="viewport" content="width=device-width, initial-scale=1"/>
+                <title>Card preview: <t t-out="layout.model_id.name"/></title>
+                <style>
+                    body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #f3f4f6; color: #1f2937; }
+                    main { max-width: 720px; margin: 0 auto; }
+                    h1 { font-size: 18px; margin: 0 0 4px; }
+                    p { font-size: 13px; margin: 0 0 16px; opacity: 0.75; }
+                    iframe { width: 100%; height: 120px; border: 1px solid #d1d5db; border-radius: 12px; background: #fff; }
+                </style>
+            </head>
+            <body>
+                <main>
+                    <h1>Card preview: <t t-out="layout.model_id.name"/></h1>
+                    <p>The first records of the model, drawn as the assistant shows them. Buttons are not run here.</p>
+                    <span id="disabled_message" hidden="hidden">Buttons are not run in the preview.</span>
+                    <!-- The script avoids the characters XML escapes (no arrow functions, no comparisons
+                         with angle brackets): QWeb would write them as entities, which breaks inline JavaScript. -->
+                    <script id="host" t-att-data-messages="messages">
+                        // Minimal MCP Apps host: answers the view's handshake, hands it the odoo_show result
+                        // and follows its height. The listener is set before the iframe exists so that the
+                        // view's first message cannot be missed.
+                        var messages = JSON.parse(document.getElementById('host').dataset.messages);
+                        addEventListener('message', function (event) {
+                            var frame = document.getElementById('view');
+                            if (!frame || event.source !== frame.contentWindow) {
+                                return;
+                            }
+                            var message = event.data || {};
+                            function send(payload) {
+                                frame.contentWindow.postMessage(Object.assign({jsonrpc: '2.0'}, payload), '*');
+                            }
+                            if (message.method === 'ui/initialize') {
+                                send({id: message.id, result: {
+                                    protocolVersion: message.params.protocolVersion,
+                                    hostInfo: {name: 'odoo-card-preview', version: '1.0.0'},
+                                    hostCapabilities: {serverTools: {}},
+                                    hostContext: {theme: 'light', displayMode: 'inline'},
+                                }});
+                            } else if (message.method === 'ui/notifications/initialized') {
+                                send({method: 'ui/notifications/tool-result', params: {
+                                    content: [], _meta: {'bigmcp/a2ui': messages}}});
+                            } else if (message.method === 'ui/notifications/size-changed') {
+                                frame.style.height = Math.max(60, message.params.height + 4) + 'px';
+                            } else if (message.method === 'tools/call') {
+                                send({id: message.id, result: {isError: true, content: [
+                                    {type: 'text', text: document.getElementById('disabled_message').textContent}]}});
+                            } else if (message.id !== undefined) {
+                                if (message.method) {
+                                    send({id: message.id, result: {}});
+                                }
+                            }
+                        });
+                    </script>
+                    <iframe id="view" sandbox="allow-scripts" src="/bigmcp/static/a2ui/index.html"/>
+                </main>
+            </body>
+        </html>
+    </template>
+
+</odoo>

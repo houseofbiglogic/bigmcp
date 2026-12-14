@@ -5,11 +5,14 @@ from odoo import api, fields, models
 from odoo.fields import Command
 
 # Kartta gösterilebilen alan türleri; mcp.a2ui._display_value bunların her birini metne çevirebilir.
-# Dosya, HTML ve one2many gibi türler küçük bir karta sığmadığı için dışarıda bırakılır.
+# HTML ve one2many gibi türler küçük bir karta sığmadığı için dışarıda bırakılır. 'binary' yalnızca resim
+# alanları (fields.Image) içindir; düz dosya alanları mcp.card.layout.field kaydedilirken reddedilir.
 CARD_FIELD_TYPES = (
     'char', 'text', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection',
-    'many2one', 'many2many',
+    'many2one', 'many2many', 'binary',
 )
+# Otomatik düzende, modelde varsa kartın en üstüne konan küçük resim alanı (kontak, ürün, çalışan...).
+DEFAULT_IMAGE_FIELD = 'image_128'
 # Otomatik oluşturulan bir düzene en fazla bu kadar alan konur; yönetici sonradan ekleyip çıkarabilir.
 MAX_DEFAULT_FIELDS = 6
 # Düzen otomatik oluşturulurken kendiliğinden eklenen butonlar: yöntem adı ve butonun görüneceği kayıtların domain'i.
@@ -55,6 +58,15 @@ class McpCardLayout(models.Model):
         self.button_ids = [Command.clear()]
         if self.model_name in self.env:
             self.update(self._default_values(self.model_name))
+
+    def action_preview(self):
+        """Düzenin önizleme sayfasını yeni sekmede açar (formdaki "Preview" butonu).
+
+        Sayfa, modelin ilk kayıtlarını Claude'daki gömülü kart ekranının aynısıyla çizer
+        (controllers/card_preview.py). Buton kaydı önce kaydettiği için görünen, düzenin son halidir.
+        """
+        self.ensure_one()
+        return {'type': 'ir.actions.act_url', 'url': f'/bigmcp/card_preview/{self.id}', 'target': 'new'}
 
     def action_load_form_buttons(self):
         """Modelin form görünümünün başlığındaki (header) butonları, düzende henüz olmayanlar için buton satırı olarak ekler.
@@ -113,17 +125,20 @@ class McpCardLayout(models.Model):
         kartta gösterilemeyen türler, bir gruba özel alanlar (her kullanıcı okuyamaz) ve kaydın adını
         taşıyan alan (kart başlığı zaten display_name'dir). Görünüm sudo ile okunur ki sonuç, düzeni
         ilk tetikleyen kullanıcının yetkilerine göre değişmesin.
+        Liste görünümlerinde resim bulunmaz; modelin DEFAULT_IMAGE_FIELD adlı bir resim alanı varsa
+        kartın en üstüne o konur.
         """
         Model = self.env[model_name].sudo()
         arch = etree.fromstring(Model.get_view(view_type='list')['arch'])
-        names = []
+        image = Model._fields.get(DEFAULT_IMAGE_FIELD)
+        names = [DEFAULT_IMAGE_FIELD] if isinstance(image, fields.Image) and not image.groups else []
         for node in arch.iterchildren('field'):
             name = node.get('name')
             field = Model._fields.get(name)
             hidden = (node.get('column_invisible') in ('1', 'True') or node.get('invisible') in ('1', 'True')
                       or node.get('optional') == 'hide')
-            if (field is None or hidden or field.type not in CARD_FIELD_TYPES or field.groups
-                    or name in names or name in (Model._rec_name, 'display_name')):
+            if (field is None or hidden or field.type not in CARD_FIELD_TYPES or field.type == 'binary'
+                    or field.groups or name in names or name in (Model._rec_name, 'display_name')):
                 continue
             names.append(name)
             if len(names) == MAX_DEFAULT_FIELDS:

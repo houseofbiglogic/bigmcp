@@ -1,12 +1,19 @@
 # -*- coding: utf-8 -*-
+import base64
+
 from odoo import models
 from odoo.exceptions import UserError
 from odoo.tools import format_date, format_datetime, formatLang
+from odoo.tools.image import image_process
+from odoo.tools.mimetypes import guess_mimetype
 
 # A2UI protokol sürümü: yayınlanmış @a2ui/lit işleyicisinin (0.17) desteklediği v0.9 mesaj biçimi kullanılır.
 A2UI_VERSION = "v0.9"
 # İşleyicinin temel bileşen kataloğu (Card, Column, Row, Text, Button...); createSurface mesajında bildirilir.
 A2UI_CATALOG_ID = "https://a2ui.org/specification/v0_9/catalogs/basic/catalog.json"
+# Karta gömülen resimlerin en büyük kenar uzunluğu (piksel): hangi resim alanı seçilirse seçilsin resim buna
+# küçültülür, böylece kartların verisi büyük resimlerle şişmez.
+CARD_IMAGE_SIZE = 256
 # Tek bir ekran (surface) çizilir; kimliği sabittir, çünkü her odoo_show çağrısı kendi iframe'inde açılır.
 SURFACE_ID = "main"
 
@@ -115,7 +122,8 @@ class McpA2ui(models.AbstractModel):
         """Bir kaydın kartını oluşturan bileşenleri düz liste olarak döndürür.
 
         Kart: başlık (display_name), her alan için "etiket + değer" satırı ve kaydın o anki durumunda
-        geçerli olan butonlar. Metinler veri modelindeki /records/<kart kimliği>/<alan> yoluna bağlanır;
+        geçerli olan butonlar. Resim alanları etiketsiz, Image bileşeniyle çizilir; kaydın resmi yoksa
+        bileşen hiç eklenmez (boş adresli bir resim kırık görsel olarak görünürdü). Metinler veri modelindeki /records/<kart kimliği>/<alan> yoluna bağlanır;
         böylece değerler bileşenler yeniden gönderilmeden de güncellenebilir.
         Butonun olayı (event) odoo_action aracının adını ve argümanlarını taşır; iframe uygulaması
         tıklamada bu aracı aynen çağırır.
@@ -130,6 +138,12 @@ class McpA2ui(models.AbstractModel):
         children = [f"{card}_title"]
         for index, name in enumerate(layout['fields']):
             row = f"{card}_f{index}"
+            if record._fields[name].type == 'binary':
+                if record[name]:
+                    components.append({"id": row, "component": "Image", "url": {"path": f"{path}/{name}"},
+                                       "fit": "contain", "variant": "smallFeature"})
+                    children.append(row)
+                continue
             components += [
                 {"id": row, "component": "Row", "children": [f"{row}_label", f"{row}_value"]},
                 {"id": f"{row}_label", "component": "Text",
@@ -163,16 +177,32 @@ class McpA2ui(models.AbstractModel):
         values['display_name'] = record.display_name or ''
         return values
 
+    def _summary_values(self, record, layout):
+        """Kaydın değerlerini asistana gidecek metin özeti için döndürür: _record_values ile aynı, resimler hariç.
+
+        Gömülü resim verisi asistanın işine yaramaz ve bağlamında çok yer tutar; bu yüzden özete girmez.
+        """
+        values = {name: self._display_value(record, name) for name in layout['fields']
+                  if record._fields[name].type != 'binary'}
+        values['display_name'] = record.display_name or ''
+        return values
+
     def _display_value(self, record, name):
         """Bir alan değerini Odoo arayüzünde göründüğü gibi metne çevirir.
 
         Many2one görünen adıyla, many2many görünen adların virgüllü listesiyle, selection etiketiyle,
         monetary para birimiyle, ondalıklı sayılar alanın basamak sayısıyla, evet/hayır alanları
         "Yes"/"No" ile, tarih ve tarih-saat alanları kullanıcının dil ve saat dilimi ayarlarıyla
-        biçimlenir; boş değerler boş metin olur.
+        biçimlenir; boş değerler boş metin olur. Resim alanları CARD_IMAGE_SIZE'a küçültülüp "data:"
+        adresi olarak döndürülür: iframe Odoo'ya bağlanamadığı için resim verinin içinde taşınır.
         """
         field = record._fields[name]
         value = record[name]
+        if field.type == 'binary':
+            if not value:
+                return ''
+            image = image_process(base64.b64decode(value), size=(CARD_IMAGE_SIZE, CARD_IMAGE_SIZE))
+            return f"data:{guess_mimetype(image)};base64,{base64.b64encode(image).decode()}"
         if field.type == 'many2one':
             return value.display_name or ''
         if field.type == 'many2many':

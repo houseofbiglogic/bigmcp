@@ -18,6 +18,8 @@ import {MessageProcessor} from '@a2ui/web_core/v0_9';
 
 // The entry tool this view belongs to; the view calls it again itself when the host withholds the view data.
 const ENTRY_TOOL = 'odoo_show';
+// Key of the tool result's _meta that carries the A2UI messages (A2UI_META_KEY in models/mcp_server.py).
+const A2UI_META_KEY = 'bigmcp/a2ui';
 
 const statusElement = document.getElementById('status');
 const surfaceElement = document.getElementById('surface');
@@ -41,7 +43,7 @@ function render(result) {
     setStatus(resultText(result) || 'The action failed.', true);
     return;
   }
-  const messages = result.structuredContent?.a2ui;
+  const messages = result._meta?.[A2UI_META_KEY];
   if (!messages) {
     console.error('[bigmcp] tool result without A2UI messages', Object.keys(result));
     setStatus('The tool result carries no view data.', true);
@@ -57,13 +59,13 @@ function render(result) {
 }
 
 /**
- * Result of the entry tool, pushed by the host. The server sends the view data in structuredContent,
- * which stays out of the model's context. Some hosts (Claude Desktop) do not forward that field to the
- * view: the view then runs the tool again itself with the same arguments, as results of its own calls
- * arrive complete.
+ * Result of the entry tool, pushed by the host. The server sends the view data in the result's _meta,
+ * which hosts keep out of the model's context. Some hosts (Claude Desktop, MCPJam) do not forward it to
+ * the view: the view then runs the tool again itself with the same arguments, as results of its own
+ * calls arrive complete.
  */
 async function onToolResult(result) {
-  if (result.isError || result.structuredContent?.a2ui || !entryArguments) {
+  if (result.isError || result._meta?.[A2UI_META_KEY] || !entryArguments) {
     render(result);
     return;
   }

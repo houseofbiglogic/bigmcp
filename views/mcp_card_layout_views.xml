@@ -20,6 +20,9 @@
         <field name="arch" type="xml">
             <form>
                 <header>
+                    <button name="action_preview" type="object" string="Preview" class="oe_highlight"
+                            invisible="not id"
+                            help="Opens the card as the assistant shows it, with the first records of the model."/>
                     <button name="action_load_form_buttons" type="object" string="Add Form Buttons"
                             invisible="not id"
                             help="Adds the buttons of the model's form header that are not on the card yet."/>
@@ -35,7 +38,7 @@
                                 <list editable="bottom">
                                     <field name="sequence" widget="handle"/>
                                     <field name="field_id" options="{'no_create': True}"
-                                           domain="[('model_id', '=', parent.model_id), ('ttype', 'in', ('char', 'text', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection', 'many2one', 'many2many'))]"/>
+                                           domain="[('model_id', '=', parent.model_id), ('ttype', 'in', ('char', 'text', 'integer', 'float', 'monetary', 'boolean', 'date', 'datetime', 'selection', 'many2one', 'many2many', 'binary'))]"/>
                                 </list>
                             </field>
                         </page>

@@ -2,6 +2,26 @@
 Changelog
 =========
 
+19.0.2.0.12 (2026-12-14)
+========================
+
+- **Kartlarda resim.** Kart düzenine resim alanları da eklenebilir; resim
+  küçültülerek kartta gösterilir, resmi olmayan kayıtta satır hiç çıkmaz.
+  Otomatik oluşturulan düzende model ``image_128`` alanına sahipse resim
+  kartın en üstüne gelir. Resim olmayan dosya alanları düzene eklenemez.
+- **Kart önizlemesi.** Kart düzeni formundaki **Preview** butonu, modelin
+  ilk kayıtlarını Claude'daki kart ekranının aynısıyla yeni sekmede
+  gösterir; butonlar önizlemede çalışmaz.
+- **Kart verisi asistanın bağlamına girmez.** Ekran verisi artık araç
+  sonucunun ``_meta`` alanında gönderilir; ``structuredContent`` alanını
+  modele veren istemcilerde (ör. MCPJam) bir kart gösterimi on binlerce
+  token harcıyordu. Asistana yalnızca kısa metin özeti gider; resimler bu
+  özete de girmez.
+- Ekran verisi yalnızca kart çizebildiğini bildiren istemcilere gönderilir:
+  yeni protokolde her istekte, eski protokolde bağlantı başında verilen
+  oturum kimliğiyle (``Mcp-Session-Id``) ayırt edilir. Kart çizemeyen
+  istemciler (ör. Claude Code) yalnızca özeti alır.
+
 19.0.2.0.11 (2026-12-08)
 ========================
 

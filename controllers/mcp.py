@@ -2,12 +2,13 @@
 import base64
 import json
 import logging
+import uuid
 
 from odoo import http
 from odoo.http import request
 from odoo.modules.module import get_manifest
 
-from odoo.addons.bigmcp.models.mcp_server import McpInvalidParams
+from odoo.addons.bigmcp.models.mcp_server import A2UI_META_KEY, McpInvalidParams
 
 _logger = logging.getLogger(__name__)
 
@@ -21,6 +22,10 @@ META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
 META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
 # MCP Apps (gömülü ekran) uzantısının adı: sunucu bunu ilan eder, ekranı çizebilen istemci de kendi yeteneklerinde bildirir.
 UI_EXTENSION = "io.modelcontextprotocol/ui"
+# Eski dönemde initialize cevabıyla verilen oturum kimliğinin HTTP başlığı; istemci sonraki her istekte onu aynen geri gönderir.
+SESSION_HEADER = "Mcp-Session-Id"
+# Ekran uzantısını initialize'da bildiren istemcinin oturum kimliği bu önekle başlar; diğerlerininki "plain-" ile.
+UI_SESSION_PREFIX = "ui-"
 # The server version follows the module version so it never drifts from the manifest.
 SERVER_INFO = {"name": "odoo-bigmcp", "version": get_manifest('bigmcp')['version']}
 # Error codes reserved by the MCP specification (2026-07-28).
@@ -108,7 +113,27 @@ class McpController(http.Controller):
         response = self._handle_legacy(body)
         if response is None:
             return request.make_response('', status=202)
-        return self._json_response(response)
+        http_response = self._json_response(response)
+        if 'result' in response and body.get('method') == 'initialize':
+            http_response.headers[SESSION_HEADER] = self._new_session_id(body.get('params'))
+        return http_response
+
+    @staticmethod
+    def _new_session_id(params):
+        """Eski dönemdeki initialize için, istemcinin ekran desteğini içinde taşıyan bir oturum kimliği üretir.
+
+        Eski dönemde istemci MCP Apps desteğini yalnızca initialize'daki capabilities.extensions içinde bildirir;
+        sonraki tools/call isteklerinde bu bilgi yoktur ve sunucu hiçbir şey saklamaz. Protokol, sunucunun
+        initialize cevabında verdiği Mcp-Session-Id'yi istemcinin sonraki her istekte geri göndermesini şart
+        koşar; bu yüzden bilgi kimliğin önekine yazılır ("ui-..." ya da "plain-..."). Tablo ya da önbellek
+        gerekmez, çok worker'lı kurulumda da çalışır. Kimliği değiştiren bir istemci yalnızca kendi aldığı
+        cevabı bozar; bu yüzden imza gerekmez. initialize'ın toplu istek (batch) içinde gelmesini protokol
+        yasakladığından kimlik yalnızca tekil istekte verilir.
+        """
+        capabilities = params.get('capabilities') if isinstance(params, dict) else None
+        extensions = capabilities.get('extensions') if isinstance(capabilities, dict) else None
+        prefix = UI_SESSION_PREFIX if isinstance(extensions, dict) and UI_EXTENSION in extensions else "plain-"
+        return f"{prefix}{uuid.uuid4().hex}"
 
     @staticmethod
     def _log_request(body, origin):
@@ -189,6 +214,20 @@ class McpController(http.Controller):
             raise McpInvalidParams("tools/call needs a 'name' string and an 'arguments' object.")
         return request.env['mcp.server']._call_tool(name, arguments)
 
+    def _tools_call_legacy(self, params):
+        """Aracı çalıştırır; oturum kimliği ekran desteğini göstermiyorsa ekran verisini sonuçtan çıkarır.
+
+        Ekran verisi (_meta[A2UI_META_KEY]) yalnızca initialize'da MCP Apps uzantısını bildiren istemciye, yani
+        oturum kimliği UI_SESSION_PREFIX ile başlayana gider (bkz. _new_session_id). Ekranı çizemeyen istemci
+        bu veriyi kullanamaz; base64 resimler dahil boşuna taşınır ve istemci onu modele verirse token harcar.
+        Kimlik hiç gelmezse (güncellemeden önce açılmış bağlantılar, kurala uymayan istemciler) de veri
+        gönderilmez: token israfını önlemek, kartın geçici olarak görünmemesinden önceliklidir.
+        """
+        result = self._tools_call(params)
+        if not (request.httprequest.headers.get(SESSION_HEADER) or '').startswith(UI_SESSION_PREFIX):
+            result.get('_meta', {}).pop(A2UI_META_KEY, None)
+        return result
+
     def _resources_list(self, params):
         """İlan edilen kaynakları döndürür: A2UI ekranlarını çizen MCP Apps HTML uygulaması."""
         return {"resources": request.env['mcp.server']._resource_definitions()}
@@ -204,7 +243,7 @@ class McpController(http.Controller):
         'initialize': _initialize,
         'ping': _ping,
         'tools/list': _tools_list,
-        'tools/call': _tools_call,
+        'tools/call': _tools_call_legacy,
         'resources/list': _resources_list,
         'resources/read': _resources_read,
         'resources/templates/list': lambda self, params: {"resourceTemplates": []},
@@ -285,10 +324,24 @@ class McpController(http.Controller):
         """
         return {**self._resources_read(params), **request.env['mcp.server']._cache_hints()}
 
+    def _tools_call_modern(self, params):
+        """Aracı eski dönemdeki gibi çalıştırır; istemci gömülü ekran çizemiyorsa ekran verisini sonuçtan çıkarır.
+
+        Modern dönemde her istek istemcinin yeteneklerini _meta.clientCapabilities içinde taşır. MCP Apps
+        uzantısını (UI_EXTENSION) bildirmeyen istemci iframe açmaz; ekran verisi (_meta[A2UI_META_KEY]) ona,
+        base64 resimler dahil, boşuna taşınır ve istemci onu modele verirse token harcar. Bu yüzden böyle bir
+        istemciye yalnızca content içindeki kısa özet döner. Eski dönemdeki karşılığı _tools_call_legacy'dir.
+        """
+        result = self._tools_call(params)
+        extensions = params['_meta'][META_CLIENT_CAPABILITIES].get('extensions') or {}
+        if UI_EXTENSION not in extensions:
+            result.get('_meta', {}).pop(A2UI_META_KEY, None)
+        return result
+
     _MODERN_HANDLERS = {
         'server/discover': _discover,
         'tools/list': _tools_list_modern,
-        'tools/call': _tools_call,
+        'tools/call': _tools_call_modern,
         'resources/list': _resources_list_modern,
         'resources/read': _resources_read_modern,
         'resources/templates/list': lambda self, params: {
