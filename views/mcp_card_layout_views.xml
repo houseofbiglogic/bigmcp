@@ -87,7 +87,7 @@
         </field>
     </record>
 
-    <menuitem id="mcp_card_layout_menu" name="MCP Card Layouts" parent="base.menu_custom"
+    <menuitem id="mcp_card_layout_menu" name="MCP Card Layouts" parent="bigmcp.menu_bigmcp"
               action="bigmcp.mcp_card_layout_action" sequence="91"
               groups="bigmcp.group_admin"/>
 

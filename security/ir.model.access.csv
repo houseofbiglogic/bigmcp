@@ -4,4 +4,5 @@ access_mcp_note_readonly,mcp.note read-only,model_mcp_note,bigmcp.group_readonly
 access_mcp_note_admin,mcp.note admin,model_mcp_note,bigmcp.group_admin,1,1,1,1
 access_mcp_card_layout_admin,mcp.card.layout admin,model_mcp_card_layout,bigmcp.group_admin,1,1,1,1
 access_mcp_card_layout_field_admin,mcp.card.layout.field admin,model_mcp_card_layout_field,bigmcp.group_admin,1,1,1,1
+access_mcp_change_log_admin,mcp.change.log admin,model_mcp_change_log,bigmcp.group_admin,1,0,0,0
 access_mcp_card_layout_button_admin,mcp.card.layout.button admin,model_mcp_card_layout_button,bigmcp.group_admin,1,1,1,1

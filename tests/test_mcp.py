@@ -318,6 +318,30 @@ class TestMcpTools(TransactionCase):
             'odoo_show', {'model': 'res.partner', 'domain': [['id', '=', partner.id]]}))
         self.assertNotIn('Button', [c['component'] for c in messages[1]['updateComponents']['components']])
 
+    def test_changes_are_logged(self):
+        """Veri değiştiren çağrılar ve reddedilen denemeler kaydedilir; okuma çağrıları kaydedilmez, şifreler maskelenir."""
+        Log = self.env['mcp.change.log']
+        partner = self.env['res.partner'].create({'name': 'Logged'})
+        before = Log.search_count([])
+        self.server._call_tool('call_method', {
+            'model': 'res.partner', 'method': 'read', 'ids': [partner.id], 'args': [['name']]})
+        self.assertEqual(Log.search_count([]), before)
+        self.server._call_tool('call_method', {
+            'model': 'res.partner', 'method': 'write', 'ids': [partner.id], 'args': [{'name': 'Changed'}]})
+        log = Log.search([], limit=1)
+        self.assertEqual((log.tool, log.model, log.method, log.is_error), ('call_method', 'res.partner', 'write', False))
+        self.assertEqual(log.user_id, self.env.user)
+        self.assertIn('Changed', log.arguments)
+        self.server._call_tool('call_method', {
+            'model': 'res.partner', 'method': 'write', 'ids': [partner.id], 'args': [{'password': 'hunter2'}]})
+        self.assertNotIn('hunter2', Log.search([], limit=1).arguments)
+        reader = self._readonly_user()
+        self.server.with_user(reader)._call_tool('call_method', {
+            'model': 'res.partner', 'method': 'write', 'ids': [partner.id], 'args': [{'name': 'Refused'}]})
+        log = Log.search([], limit=1)
+        self.assertEqual(log.user_id, reader)
+        self.assertTrue(log.is_error)
+
     def test_user_without_mcp_role_is_not_readonly(self):
         """Hiçbir MCP rolü olmayan kullanıcı (ör. araçları doğrudan çağıran bigai kullanıcısı) salt okunur sayılmaz."""
         user = self.env['res.users'].create({
@@ -631,6 +655,17 @@ class TestMcpModernEndpoint(HttpCase):
         without_ui = self._rpc('tools/call', params).json()['result']
         self.assertNotIn(A2UI_META_KEY, without_ui['_meta'])
         self.assertIn('"total"', without_ui['content'][0]['text'])
+
+    def test_log_shows_view_calls(self):
+        """Kart ekranının _meta'da işaretlediği çağrı günlükte caller=view, asistanınki caller=- olarak görünür."""
+        params = {'name': 'list_models', 'arguments': {'query': 'res.users'}}
+        meta = {META_PROTOCOL_VERSION: '2026-07-28', META_CLIENT_CAPABILITIES: {}, 'bigmcp/caller': 'view'}
+        with self.assertLogs('odoo.addons.bigmcp.controllers.mcp', level='INFO') as logs:
+            self._rpc('tools/call', params, meta=meta)
+            self._rpc('tools/call', params)
+        lines = [line for line in logs.output if 'MCP request tools/call' in line]
+        self.assertIn('caller=view', lines[0])
+        self.assertIn('caller=-', lines[1])
 
     def test_batch_is_rejected(self):
         """Batches are refused as soon as one message is modern."""

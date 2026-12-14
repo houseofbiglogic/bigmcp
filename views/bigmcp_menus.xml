@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <!-- Section of Settings > Technical that holds every BigMCP menu. -->
+    <menuitem id="menu_bigmcp" name="BigMCP" parent="base.menu_custom" sequence="90"
+              groups="bigmcp.group_admin"/>
+
+</odoo>

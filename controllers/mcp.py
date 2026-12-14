@@ -26,6 +26,9 @@ UI_EXTENSION = "io.modelcontextprotocol/ui"
 SESSION_HEADER = "Mcp-Session-Id"
 # Ekran uzantısını initialize'da bildiren istemcinin oturum kimliği bu önekle başlar; diğerlerininki "plain-" ile.
 UI_SESSION_PREFIX = "ui-"
+# Kart ekranının kendi araç çağrılarına koyduğu _meta anahtarı (a2ui_app/src/main.js); yalnızca günlükte çağıranı
+# ayırt etmek için okunur, hiçbir davranışı değiştirmez.
+CALLER_META_KEY = "bigmcp/caller"
 # The server version follows the module version so it never drifts from the manifest.
 SERVER_INFO = {"name": "odoo-bigmcp", "version": get_manifest('bigmcp')['version']}
 # Error codes reserved by the MCP specification (2026-07-28).
@@ -146,6 +149,10 @@ class McpController(http.Controller):
         _meta'sındaki clientCapabilities'ten, eski dönemde yalnızca initialize'daki capabilities'ten okunur.
         "-" istemcinin o istekte hiç yetenek bildirmediği, "none" ise yetenek bildirip ekran uzantısını
         bildirmediği anlamına gelir; ikincisi istemcinin bu bağlantıda ekran çizmeyeceğini gösterir.
+        "caller" alanı çağrıyı kimin başlattığını gösterir: kart ekranı kendi çağrılarına _meta içinde
+        CALLER_META_KEY = "view" koyar ve host bunu sunucuya iletirse "view" yazılır; asistanın (modelin)
+        çağrılarında ve _meta'yı iletmeyen host'larda "-" yazılır. Yalnızca teşhis içindir: değer istemciden
+        geldiği için hiçbir yetki kararında kullanılmaz.
         """
         for message in body if isinstance(body, list) else [body]:
             if not isinstance(message, dict):
@@ -156,10 +163,10 @@ class McpController(http.Controller):
             extensions = capabilities.get('extensions') if isinstance(capabilities, dict) else None
             ui = (extensions or {}).get(UI_EXTENSION, 'none') if isinstance(capabilities, dict) else '-'
             _logger.info(
-                "MCP request %s target=%s version=%s ui=%s origin=%s uid=%s",
+                "MCP request %s target=%s version=%s ui=%s caller=%s origin=%s uid=%s",
                 message.get('method'), params.get('name') or params.get('uri') or '-',
-                meta.get(META_PROTOCOL_VERSION) or params.get('protocolVersion') or '-', ui, origin or '-',
-                request.env.uid)
+                meta.get(META_PROTOCOL_VERSION) or params.get('protocolVersion') or '-', ui,
+                meta.get(CALLER_META_KEY) or '-', origin or '-', request.env.uid)
 
     @staticmethod
     def _json_response(payload, status=200):

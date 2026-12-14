@@ -58,7 +58,7 @@
         </field>
     </record>
 
-    <menuitem id="menu_mcp_note" name="MCP Notes" parent="base.menu_custom"
+    <menuitem id="menu_mcp_note" name="MCP Notes" parent="bigmcp.menu_bigmcp"
               action="bigmcp.action_mcp_note" sequence="90"
               groups="bigmcp.group_admin"/>
 

@@ -20,6 +20,9 @@ import {MessageProcessor} from '@a2ui/web_core/v0_9';
 const ENTRY_TOOL = 'odoo_show';
 // Key of the tool result's _meta that carries the A2UI messages (A2UI_META_KEY in models/mcp_server.py).
 const A2UI_META_KEY = 'bigmcp/a2ui';
+// Marks the view's own tool calls so the server log can tell them from the assistant's (CALLER_META_KEY in
+// controllers/mcp.py). Diagnostic only: the host may drop it, and the server bases no decision on it.
+const CALLER_META = {'bigmcp/caller': 'view'};
 
 const statusElement = document.getElementById('status');
 const surfaceElement = document.getElementById('surface');
@@ -70,7 +73,7 @@ async function onToolResult(result) {
     return;
   }
   try {
-    render(await app.callServerTool({name: ENTRY_TOOL, arguments: entryArguments}));
+    render(await app.callServerTool({name: ENTRY_TOOL, arguments: entryArguments, _meta: CALLER_META}));
   } catch (error) {
     console.error('[bigmcp] could not fetch the view data', error);
     setStatus(error.message || String(error), true);
@@ -84,7 +87,7 @@ async function onToolResult(result) {
 async function onAction(action) {
   setStatus('Working…');
   try {
-    render(await app.callServerTool({name: action.name, arguments: action.context}));
+    render(await app.callServerTool({name: action.name, arguments: action.context, _meta: CALLER_META}));
   } catch (error) {
     setStatus(error.message || String(error), true);
   }

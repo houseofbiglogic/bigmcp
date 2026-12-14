@@ -283,18 +283,37 @@ class McpServer(models.AbstractModel):
         if missing:
             raise McpInvalidParams(f"Missing required arguments: {', '.join(missing)}")
         _logger.info("MCP tool %s by uid %s: %s", name, self.env.uid, arguments)
+        may_change = False
         try:
+            may_change = self._may_change_data(name, arguments)
             with self.env.cr.savepoint():
-                self._check_write_allowed(name, arguments)
+                if may_change:
+                    self._check_write_allowed(name)
                 result = getattr(self, f"_tool_{name}")(**arguments)
         except Exception as exc:  # noqa: BLE001 - the assistant must see the error text
             _logger.info("MCP tool %s failed: %s", name, exc)
-            return {"content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True}
-        if 'ui' in tool.get('_meta', {}):
+            result = {"content": [{"type": "text", "text": f"{type(exc).__name__}: {exc}"}], "isError": True}
+        else:
             # Arayüz araçları sonucun tamamını kendileri kurar: model için metin (content) ve
             # iframe uygulaması için A2UI mesajları (_meta içinde, A2UI_META_KEY anahtarıyla).
-            return result
-        return {"content": [{"type": "text", "text": _json_dumps(result)}]}
+            if 'ui' not in tool.get('_meta', {}):
+                result = {"content": [{"type": "text", "text": _json_dumps(result)}]}
+        if may_change:
+            # Kayıt aracın savepoint'inin dışında yazılır: araç hata verip geri alınsa da deneme kayıtta kalır.
+            self.env['mcp.change.log'].sudo()._log_call(name, arguments, result)
+        return result
+
+    def _may_change_data(self, name, arguments):
+        """Bir araç çağrısının veri değiştirebilip değiştiremeyeceğini döndürür.
+
+        Okuma araçları (annotations.readOnlyHint) hiçbir zaman değiştirmez. call_method yalnızca okuma
+        yöntemlerinde (genel ORM okumaları ve @api.readonly yöntemleri, bkz. _is_readonly_call) okuma
+        sayılır; kart butonlarını çalıştıran odoo_action her zaman değiştirebilir sayılır. _call_tool bu
+        sonuca göre salt okunur kullanıcıyı durdurur (_check_write_allowed) ve çağrıyı mcp.change.log'a yazar.
+        """
+        if TOOLS_BY_NAME[name]['annotations'].get('readOnlyHint'):
+            return False
+        return not (name == 'call_method' and self._is_readonly_call(arguments['model'], arguments['method']))
 
     def _is_readonly_user(self):
         """Bağlanan kullanıcının MCP erişiminin salt okunur olup olmadığını döndürür.
@@ -307,18 +326,14 @@ class McpServer(models.AbstractModel):
         user = self.env.user
         return user.has_group('bigmcp.group_readonly') and not user.has_group('bigmcp.group_user')
 
-    def _check_write_allowed(self, name, arguments):
-        """Salt okunur kullanıcının veri değiştirebilecek bir araç çağrısını reddeder (_call_tool çağırır).
+    def _check_write_allowed(self, name):
+        """Salt okunur kullanıcının veri değiştirebilecek bir araç çağrısını reddeder.
 
-        Okuma araçları (annotations.readOnlyHint) her zaman geçer. call_method yalnızca okuma yöntemlerinde
-        (genel ORM okumaları ve @api.readonly yöntemleri, bkz. _is_readonly_call) geçer; kart butonlarını
-        çalıştıran odoo_action hiç geçmez. Kural Odoo erişim haklarının üstüne eklenir: kullanıcının Odoo'da
-        yazma hakkı olsa bile MCP üzerinden yazamaz. Aynı API anahtarıyla XML-RPC'den yapılan çağrıları
-        kapsamaz; yalnızca MCP araçlarını sınırlar.
+        _call_tool yalnızca veri değiştirebilecek çağrılar için çağırır (_may_change_data). Kural Odoo erişim
+        haklarının üstüne eklenir: kullanıcının Odoo'da yazma hakkı olsa bile MCP üzerinden yazamaz. Aynı API
+        anahtarıyla XML-RPC'den yapılan çağrıları kapsamaz; yalnızca MCP araçlarını sınırlar.
         """
-        if not self._is_readonly_user() or TOOLS_BY_NAME[name]['annotations'].get('readOnlyHint'):
-            return
-        if name == 'call_method' and self._is_readonly_call(arguments['model'], arguments['method']):
+        if not self._is_readonly_user():
             return
         raise AccessError(self.env._(
             "Your MCP access is read-only, so %(tool)s was not run: it may change data. "

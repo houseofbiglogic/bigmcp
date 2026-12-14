@@ -2,6 +2,22 @@
 Changelog
 =========
 
+19.0.2.0.14 (2026-12-14)
+========================
+
+- **MCP üzerinden yapılan değişikliklerin kaydı.** Yeni **MCP Change Log**
+  ekranı, MCP araçlarıyla yapılan ya da denenen ve veri değiştirebilecek her
+  çağrıyı gösterir: tarih, kullanıcı, model, yöntem, argümanlar ve sonuç.
+  Reddedilen denemeler de (salt okunur kullanıcı, kapalı model) kırmızı
+  satır olarak görünür; okuma çağrıları kaydedilmez. Claude gibi dış
+  istemcilerin yanında Odoo içindeki yapay zekâ asistanının değişiklikleri
+  de kaydedilir. Şifre ve anahtar gibi gizli değerler kayda yazılmaz.
+  Kayıtları yalnızca MCP Admin görür; kimse değiştiremez ya da silemez.
+- **Menüler tek yerde.** MCP Notes, MCP Card Layouts ve yeni MCP Change Log
+  menüleri **Ayarlar > Teknik > BigMCP** altında toplandı.
+- Sunucu günlüğündeki istek satırları, çağrının kart ekranından mı
+  (``caller=view``) yoksa asistandan mı geldiğini gösterir.
+
 19.0.2.0.13 (2026-12-14)
 ========================
 
