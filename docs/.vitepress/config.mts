@@ -2,7 +2,7 @@ import { defineConfig, type DefaultTheme } from "vitepress";
 
 // The module version these pages describe. Set by hand: update it at every release,
 // to the `version` in __manifest__.py.
-const VERSION = "19.0.2.0.23";
+const VERSION = "19.0.2.0.24";
 const CHANGELOG_URL = "https://github.com/houseofbiglogic/bigmcp/blob/19.0/CHANGELOG.rst";
 
 // One entry per page: [file, English title, Turkish title].

@@ -2,6 +2,13 @@
 Changelog
 =========
 
+19.0.2.0.24 (2027-01-01)
+========================
+
+- **Yeni uygulama ikonu.** MCP logosu, BigLogic'in ortak ikon stilinde mavi ve
+  sarı olarak yeniden çizildi; Uygulamalar listesinde görünür.
+- Bu sürümde modülün çalışmasında bir değişiklik yoktur.
+
 19.0.2.0.23 (2027-01-01)
 ========================
 
