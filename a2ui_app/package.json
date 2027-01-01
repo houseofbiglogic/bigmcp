@@ -1,0 +1,23 @@
+{
+  "name": "bigmcp-a2ui-app",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "MCP App that renders BigMCP's A2UI screens inside the host's sandboxed iframe.",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@a2ui/lit": "0.17.0",
+    "@a2ui/markdown-it": "0.2.5",
+    "@a2ui/web_core": "0.17.0",
+    "@lit/context": "^1.1.6",
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "lit": "^3.3.3",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "vite": "^5.4.21",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}

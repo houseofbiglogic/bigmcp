@@ -1,0 +1,13 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_mcp_note_user,mcp.note user,model_mcp_note,bigmcp.group_user,1,0,0,0
+access_mcp_note_readonly,mcp.note read-only,model_mcp_note,bigmcp.group_readonly,1,0,0,0
+access_mcp_note_admin,mcp.note admin,model_mcp_note,bigmcp.group_admin,1,1,1,1
+access_mcp_card_layout_admin,mcp.card.layout admin,model_mcp_card_layout,bigmcp.group_admin,1,1,1,1
+access_mcp_card_layout_field_admin,mcp.card.layout.field admin,model_mcp_card_layout_field,bigmcp.group_admin,1,1,1,1
+access_mcp_change_log_admin,mcp.change.log admin,model_mcp_change_log,bigmcp.group_admin,1,0,0,0
+access_mcp_card_layout_button_admin,mcp.card.layout.button admin,model_mcp_card_layout_button,bigmcp.group_admin,1,1,1,1
+access_mcp_prompt_readonly,mcp.prompt read-only,model_mcp_prompt,bigmcp.group_readonly,1,0,0,0
+access_mcp_prompt_admin,mcp.prompt admin,model_mcp_prompt,bigmcp.group_admin,1,1,1,1
+access_mcp_prompt_argument_readonly,mcp.prompt.argument read-only,model_mcp_prompt_argument,bigmcp.group_readonly,1,0,0,0
+access_mcp_prompt_argument_admin,mcp.prompt.argument admin,model_mcp_prompt_argument,bigmcp.group_admin,1,1,1,1
+access_mcp_form_admin,mcp.form admin,model_mcp_form,bigmcp.group_admin,1,0,0,0

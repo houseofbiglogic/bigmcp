@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="mcp_prompt_view_list" model="ir.ui.view">
+        <field name="name">mcp.prompt.list</field>
+        <field name="model">mcp.prompt</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+                <field name="description"/>
+                <field name="code"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="mcp_prompt_view_form" model="ir.ui.view">
+        <field name="name">mcp.prompt.form</field>
+        <field name="model">mcp.prompt</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <field name="name" placeholder="e.g. Weekly sales summary"/>
+                        <field name="description" placeholder="e.g. Compares the confirmed orders of a period with the one before"/>
+                        <field name="code"/>
+                    </group>
+                    <notebook>
+                        <page name="content" string="Prompt Text">
+                            <field name="content"
+                                   placeholder="e.g. Summarize the sales orders confirmed in {{ period }}: total amount, top 5 customers and the change from the period before."/>
+                        </page>
+                        <page name="arguments" string="Arguments">
+                            <field name="argument_ids">
+                                <list editable="bottom">
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="name" placeholder="e.g. period"/>
+                                    <field name="description" placeholder="e.g. Period, such as this week or last month"/>
+                                    <field name="required"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="mcp_prompt_view_search" model="ir.ui.view">
+        <field name="name">mcp.prompt.search</field>
+        <field name="model">mcp.prompt</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name" filter_domain="['|', ('name', 'ilike', self), ('code', 'ilike', self)]"/>
+                <field name="content"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="mcp_prompt_action" model="ir.actions.act_window">
+        <field name="name">MCP Prompts</field>
+        <field name="res_model">mcp.prompt</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Prepare prompts your users can pick in their AI assistant</p>
+            <p>Write a recurring request once, e.g. a weekly sales summary; every MCP user can then run it with their own access rights.</p>
+        </field>
+    </record>
+
+    <menuitem id="mcp_prompt_menu" name="MCP Prompts" parent="bigmcp.menu_bigmcp"
+              action="bigmcp.mcp_prompt_action" sequence="89"
+              groups="bigmcp.group_admin"/>
+
+</odoo>

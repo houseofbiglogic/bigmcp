@@ -1,0 +1,29 @@
+/* Brand colours: the logo is plain black, so the buttons are too; links use a violet that reads well in both modes. */
+:root {
+  --vp-c-brand-1: #5b3fd1;
+  --vp-c-brand-2: #6d52e0;
+  --vp-c-brand-3: #1c1c22;
+  --vp-c-brand-soft: rgba(109, 82, 224, 0.14);
+
+  --vp-button-brand-text: #ffffff;
+  --vp-button-brand-bg: #1c1c22;
+  --vp-button-brand-hover-text: #ffffff;
+  --vp-button-brand-hover-bg: #34343d;
+  --vp-button-brand-active-text: #ffffff;
+  --vp-button-brand-active-bg: #000000;
+
+  --vp-home-hero-name-color: var(--vp-c-text-1);
+}
+
+.dark {
+  --vp-c-brand-1: #b3a2ff;
+  --vp-c-brand-2: #9d88fa;
+  --vp-c-brand-3: #e8e8ee;
+
+  --vp-button-brand-text: #1c1c22;
+  --vp-button-brand-bg: #e8e8ee;
+  --vp-button-brand-hover-text: #1c1c22;
+  --vp-button-brand-hover-bg: #ffffff;
+  --vp-button-brand-active-text: #1c1c22;
+  --vp-button-brand-active-bg: #d2d2da;
+}
